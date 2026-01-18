@@ -6,10 +6,10 @@
 
   /* Game board colors */
   --board-cell: #ffffff;
-  --board-cell-hover: #eeeeee;
-  --board-selected: #dddddd;
+  --board-cell-hover: #ffff99;
+  /*--board-cell-hover: #eeeeee;*/
   --board-valid-move: #ffff99;
-  --board-valid-move-hover: #ffdd99;
+  --board-pending: #fcd483;
   --board-player1-tile: #99ff99;
   --board-player2-tile: #9999ff;
 }
@@ -22,9 +22,8 @@
   /* Game board colors */
   --color-board-cell: var(--board-cell);
   --color-board-cell-hover: var(--board-cell-hover);
-  --color-board-selected: var(--board-selected);
   --color-board-valid-move: var(--board-valid-move);
-  --color-board-valid-move-hover: var(--board-valid-move-hover);
+  --color-board-pending: var(--board-pending);
   --color-board-player1-tile: var(--board-player1-tile);
   --color-board-player2-tile: var(--board-player2-tile);
 }

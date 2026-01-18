@@ -170,6 +170,7 @@ export function Game() {
           currentPlayer={currentPlayer}
           validMoves={validMoves}
           selectedPiece={selectedPiece}
+          pendingAction={pendingAction}
           onPieceSelect={handlePieceSelect}
           onMoveSelect={handleMoveSelect}
         />
