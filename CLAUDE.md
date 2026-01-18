@@ -1,7 +1,112 @@
+# Gridlock Game - Technical Specification
+
+## Board Setup
+
+- **Grid**: 5×5 with toroidal topology (edges wrap: left↔right, top↔bottom)
+- **Coordinates**: (0,0) = top-left, (4,4) = bottom-right
+- **Pawn**: Starts at (2,2) - center square
+- **Player 1 Tiles**:
+    - A: (0,1)
+    - B: (4,1)
+    - C: (1,4)
+- **Player 2 Tiles**:
+    - A: (4,3)
+    - B: (0,3)
+    - C: (3,0)
+- **Symmetry**: All tile positions have 180° rotational symmetry around (2,2)
+
+## Win Condition
+
+First player to score all 3 of their tiles wins. Tiles are scored when the pawn lands on them.
+
+## Turn Structure
+
+### 1. Selection Phase
+
+Both players simultaneously and secretly select one action:
+
+- **Vote**: Choose cardinal direction (U/D/L/R) to move pawn
+- **Move Tile**: Choose one unscored tile and direction (U/D/L/R/UL/UR/DL/DR) to move it 1 space
+
+### 2. Resolution Phase
+
+#### Case A: Both players voted
+
+Calculate vector sum of votes:
+
+- **Same direction**: Pawn moves 2 spaces in that direction
+- **Opposite directions**: No movement, **lockout occurs**
+- **Different directions**: Pawn moves 1 space diagonally (sum of vectors)
+
+#### Case B: Both players moved tiles
+
+- If tiles move to **same destination**: Neither moves, **lockout occurs**
+- If tiles move to **different destinations**:
+    - Check each tile's destination for opponent tiles
+    - If destination occupied by opponent tile that didn't move: **move blocked**, tile stays
+    - Otherwise: tile moves to destination
+
+#### Case C: One voted, one moved tile
+
+- Pawn moves 1 space in voted direction
+- Tile attempts to move:
+    - If destination occupied by opponent tile: **move blocked**, tile stays
+    - Otherwise: tile moves to destination
+
+### 3. Scoring Phase
+
+After all movement resolves:
+
+- If pawn occupies same square as any tile, that tile is **scored**
+- Scored tiles are removed from board
+- Scored tiles cannot be moved
+
+### 4. Lockout System
+
+When lockout occurs:
+
+- **Pawn vote lockout**: Add both conflicting directions to pawn lockout list
+- **Tile move lockout**: Add conflicting direction to each player's tile lockout list
+- Players must select again with locked directions disabled
+- Lockout directions **accumulate** until turn successfully resolves
+- **Turn does not advance** - board state unchanged
+- All lockouts clear when turn successfully resolves
+
+## Special Rules
+
+### Tile Blocking
+
+- Tiles cannot occupy same space (no stacking)
+- Moving into space with opponent's stationary tile: move fails, tile stays in place
+- Moving into space opponent is vacating: move succeeds
+
+### Movement Wrapping
+
+All coordinates wrap:
+
+```
+wrap(x) = ((x % 5) + 5) % 5
+```
+
+### Lockout Accumulation Example
+
+1. P1 votes L, P2 votes R → lockout, L and R now blocked
+2. P1 votes U, P2 votes D → lockout, U and D now added to blocked list
+3. All 4 directions blocked, must move tiles to resolve
+4. Turn resolves → all lockouts clear
+
+## Action Space
+
+- **Pawn voting**: 4 options (U/D/L/R), reduced by active lockouts
+- **Tile movement**: Up to 3 tiles × 8 directions = 24 options, reduced by scored tiles and active lockouts
+- **Total per player**: 4-28 options depending on game state
+
+# Writing Code For This Project
+
 ## Code Style Guidelines
 
-- **Imports**: Use path aliases (`~/` for src). No wildcard exports.
-- **Components**: Each component module in `./src/components/` must have an index.ts that exports its public interface.
+- **Imports**: Use path aliases (`~/`). No wildcard exports.
+- **Components**: Each component module in `./components/` must have an index.ts that exports its public interface.
 - **Types**: Use TypeScript with strict mode. Explicit function return types required in server actions.
 - **Naming**: Use kebab-case for files/directories, PascalCase for components, camelCase for functions/variables.
 - **Styling**: Use Tailwind CSS with tailwind-merge for conditional class names.
