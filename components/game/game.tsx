@@ -128,7 +128,7 @@ export function Game() {
   // Winner screen
   if (gameState.winner) {
     return (
-      <div className="m-5">
+      <div className="m-5 flex flex-col items-center">
         <h1 className="mb-5 text-2xl font-bold">Gridlock</h1>
         <h2 className="mb-5 text-xl font-bold">Winner: Player {gameState.winner}!</h2>
         <div className="mb-5">
@@ -157,7 +157,7 @@ export function Game() {
   const hasAnyValidMoves = hasValidPawnMoves || hasValidTileMoves;
 
   return (
-    <div className="m-5">
+    <div className="m-5 flex flex-col items-center">
       <h1 className="mb-5 text-2xl font-bold">Gridlock</h1>
 
       {!hasAnyValidMoves && (
@@ -169,7 +169,7 @@ export function Game() {
         <div>P2 Score: {gameState.scores[2]}/3</div>
       </div>
 
-      <div className="mb-5">
+      <div className="mb-5 w-96 max-w-full">
         <Board
           state={gameState}
           currentPlayer={currentPlayer}

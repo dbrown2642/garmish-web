@@ -18,6 +18,64 @@ interface BoardProps {
   onMoveSelect: (position: Position) => void;
 }
 
+interface CellProps {
+  position: Position;
+  isPawn: boolean;
+  tile: GameState["tiles"][number] | undefined;
+  isValidDestination: boolean;
+  isSelected: boolean;
+  canSelectPawn: boolean;
+  canSelectTile: boolean;
+  onClick: () => void;
+}
+
+function Cell({
+  isPawn,
+  tile,
+  isValidDestination,
+  isSelected,
+  canSelectPawn,
+  canSelectTile,
+  onClick,
+}: CellProps) {
+  const isClickable = isValidDestination || canSelectPawn || canSelectTile;
+
+  const getBgColor = (): string => {
+    if (isSelected) return "bg-board-selected";
+    if (isValidDestination) return "bg-board-valid-move";
+    if (tile) {
+      return tile.player === 1 ? "bg-board-player1-tile" : "bg-board-player2-tile";
+    }
+    return "bg-board-cell";
+  };
+
+  const getHoverColor = (): string | undefined => {
+    if (isValidDestination) return "hover:bg-board-valid-move-hover";
+    if (canSelectPawn || canSelectTile) return "hover:bg-board-cell-hover";
+    return undefined;
+  };
+
+  return (
+    <div
+      onClick={onClick}
+      className={twMerge(
+        "relative flex aspect-square cursor-default items-center justify-center border-r border-b border-black",
+        getBgColor(),
+        isClickable && "cursor-pointer",
+        getHoverColor(),
+      )}
+    >
+      {isPawn && <div className="size-6 rounded-full bg-black" />}
+      {tile && (
+        <div className="absolute text-xs leading-none font-bold">
+          {tile.player}
+          {tile.id}
+        </div>
+      )}
+    </div>
+  );
+}
+
 export function Board({
   state,
   currentPlayer,
@@ -35,15 +93,14 @@ export function Board({
       const isPawn = positionsEqual(state.pawn, pos);
       const tile = state.tiles.find((t) => !t.scored && positionsEqual(t.position, pos));
 
-      const validMove = validMoves.find((m) => positionsEqual(m.position, pos));
-      const isValidDestination = !!validMove;
+      const isValidDestination = validMoves.some((m) => positionsEqual(m.position, pos));
 
       const canSelectPawn = isPawn && selectedPiece === null;
-      const canSelectTile = tile && tile.player === currentPlayer && selectedPiece === null;
+      const canSelectTile = !!tile && tile.player === currentPlayer && selectedPiece === null;
 
       const isSelected =
         (selectedPiece === "pawn" && isPawn) ||
-        (tile && selectedPiece === tile.id && tile.player === currentPlayer);
+        (!!tile && selectedPiece === tile.id && tile.player === currentPlayer);
 
       const handleClick = () => {
         if (isValidDestination) {
@@ -55,72 +112,52 @@ export function Board({
         }
       };
 
-      const isClickable = isValidDestination || canSelectPawn || canSelectTile;
-
-      let bgColor = "bg-white";
-      if (tile) {
-        bgColor = tile.player === 1 ? "bg-[#9f9]" : "bg-[#99f]";
-      }
-      if (isValidDestination) {
-        bgColor = "bg-[#ff9]";
-      }
-      if (isSelected) {
-        bgColor = "bg-[#ddd]";
-      }
-
       cells.push(
-        <div
+        <Cell
           key={`${x}-${y}`}
+          position={pos}
+          isPawn={isPawn}
+          tile={tile}
+          isValidDestination={isValidDestination}
+          isSelected={isSelected}
+          canSelectPawn={canSelectPawn}
+          canSelectTile={canSelectTile}
           onClick={handleClick}
-          className={twMerge(
-            "relative flex h-10 w-10 items-center justify-center border-r border-b border-black",
-            bgColor,
-            isClickable && "cursor-pointer",
-            isValidDestination && "hover:bg-[#ffdd99]",
-            canSelectPawn && "hover:bg-[#eee]",
-            canSelectTile && "hover:bg-[#eee]",
-          )}
-          style={{
-            fontSize: isPawn ? 20 : tile && isPawn ? 14 : tile ? 14 : 20,
-          }}
-        >
-          {isPawn && <div className="leading-none">●</div>}
-          {tile && (
-            <div className="absolute text-xs leading-none font-bold">
-              {tile.player}
-              {tile.id}
-            </div>
-          )}
-        </div>,
+        />,
       );
     }
   }
 
   return (
-    <div className="inline-flex">
+    <div className="flex w-full">
       {/* Y-axis labels */}
-      <div className="mr-1 flex flex-col">
+      <div className="mr-1 flex w-5 flex-col">
         <div className="h-5" />
-        {[...Array(BOARD_SIZE)].map((_, y) => (
-          <div key={`y-${y}`} className="flex h-10 w-5 items-center justify-center text-xs">
+        {Array.from({ length: BOARD_SIZE }).map((_, y) => (
+          <div key={`y-${y}`} className="flex flex-1 items-center justify-center text-xs">
             {y}
           </div>
         ))}
       </div>
 
       {/* Board with X-axis labels */}
-      <div>
+      <div className="flex-1">
         {/* X-axis labels */}
         <div className="mb-1 flex">
-          {[...Array(BOARD_SIZE)].map((_, x) => (
-            <div key={`x-${x}`} className="flex h-5 w-10 items-center justify-center text-xs">
+          {Array.from({ length: BOARD_SIZE }).map((_, x) => (
+            <div key={`x-${x}`} className="flex h-5 flex-1 items-center justify-center text-xs">
               {x}
             </div>
           ))}
         </div>
 
-        {/* 5x5 Grid */}
-        <div className="grid grid-cols-5 border-t border-l border-black">{cells}</div>
+        {/* Grid */}
+        <div
+          className="grid border-t border-l border-black"
+          style={{ gridTemplateColumns: `repeat(${BOARD_SIZE}, 1fr)` }}
+        >
+          {cells}
+        </div>
       </div>
     </div>
   );

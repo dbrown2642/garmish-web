@@ -107,7 +107,7 @@ wrap(x) = ((x % 5) + 5) % 5
 
 - **Imports**: Use path aliases (`~/`). No wildcard exports.
 - **Components**: Each component module in `./components/` must have an index.ts that exports its public interface.
-- **Types**: Use TypeScript with strict mode. Explicit function return types required in server actions.
+- **Types**: Use TypeScript with strict mode. Explicit function return types required in server actions. Use types over interfaces.
 - **Naming**: Use kebab-case for files/directories, PascalCase for components, camelCase for functions/variables.
 - **Styling**: Use Tailwind CSS with tailwind-merge for conditional class names.
 

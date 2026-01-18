@@ -3,13 +3,31 @@
 :root {
   --background: #ffffff;
   --foreground: #171717;
+
+  /* Game board colors */
+  --board-cell: #ffffff;
+  --board-cell-hover: #eeeeee;
+  --board-selected: #dddddd;
+  --board-valid-move: #ffff99;
+  --board-valid-move-hover: #ffdd99;
+  --board-player1-tile: #99ff99;
+  --board-player2-tile: #9999ff;
 }
 
-@theme inline {
+@theme {
   --color-background: var(--background);
   --color-foreground: var(--foreground);
   --font-sans: var(--font-geist-sans);
   --font-mono: var(--font-geist-mono);
+
+  /* Game board colors */
+  --color-board-cell: var(--board-cell);
+  --color-board-cell-hover: var(--board-cell-hover);
+  --color-board-selected: var(--board-selected);
+  --color-board-valid-move: var(--board-valid-move);
+  --color-board-valid-move-hover: var(--board-valid-move-hover);
+  --color-board-player1-tile: var(--board-player1-tile);
+  --color-board-player2-tile: var(--board-player2-tile);
 }
 
 /*@media (prefers-color-scheme: dark) {
