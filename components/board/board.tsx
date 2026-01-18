@@ -210,6 +210,7 @@ export function Board({
           {cells}
         </div>
       </div>
+      <div className="w-6" />
     </div>
   );
 }

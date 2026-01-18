@@ -159,9 +159,9 @@ export function Game() {
         <div className="mb-5 border border-black bg-[#fdd] p-2.5">No valid moves available!</div>
       )}
 
-      <div className="mb-5">
-        <div>P1 Score: {gameState.scores[1]}/3</div>
-        <div>P2 Score: {gameState.scores[2]}/3</div>
+      <div className="mb-5 flex gap-6">
+        <div>P1: {gameState.scores[1]}/3</div>
+        <div>P2: {gameState.scores[2]}/3</div>
       </div>
 
       <div className="mb-5 w-96 max-w-full">
@@ -176,7 +176,7 @@ export function Game() {
         />
       </div>
 
-      <div className="mb-5 border border-black p-2.5">
+      <div className="flex flex-col items-center">
         <h3 className="mb-2.5 font-bold">
           Player {currentPlayer} {currentPlayer === 1 ? "(Green)" : "(Blue)"}
         </h3>
@@ -192,30 +192,32 @@ export function Game() {
             <div>Select a piece to move</div>
           )}
         </div>
-        <button
-          onClick={handleConfirm}
-          disabled={!pendingAction}
-          className={twMerge(
-            "border border-black bg-black px-5 py-2.5 font-bold text-white",
-            pendingAction
-              ? "cursor-pointer hover:bg-white hover:text-black"
-              : "cursor-not-allowed opacity-30",
-          )}
-        >
-          CONFIRM
-        </button>
-        <button
-          onClick={handleClear}
-          disabled={!pendingAction && !selectedPiece}
-          className={twMerge(
-            "ml-2.5 border border-black bg-white px-5 py-2.5",
-            pendingAction || selectedPiece
-              ? "cursor-pointer hover:bg-black hover:text-white"
-              : "cursor-not-allowed opacity-30",
-          )}
-        >
-          Clear
-        </button>
+        <div className="flex gap-2">
+          <button
+            onClick={handleClear}
+            disabled={!pendingAction && !selectedPiece}
+            className={twMerge(
+              "border border-black bg-white px-5 py-2",
+              pendingAction || selectedPiece
+                ? "cursor-pointer hover:bg-black hover:text-white"
+                : "cursor-not-allowed opacity-30",
+            )}
+          >
+            CLEAR
+          </button>
+          <button
+            onClick={handleConfirm}
+            disabled={!pendingAction}
+            className={twMerge(
+              "border border-black bg-black px-5 py-2 text-white",
+              pendingAction
+                ? "cursor-pointer hover:bg-white hover:text-black"
+                : "cursor-not-allowed opacity-30",
+            )}
+          >
+            CONFIRM
+          </button>
+        </div>
       </div>
 
       {(gameState.lockouts[currentPlayer].pawn.length > 0 ||
