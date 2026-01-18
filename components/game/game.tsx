@@ -152,7 +152,7 @@ export function Game() {
   const hasAnyValidMoves = hasValidPawnMoves || hasValidTileMoves;
 
   return (
-    <div className="flex flex-col items-center px-5 pt-5">
+    <div className="flex flex-col items-center p-5">
       <h1 className="mb-5 text-2xl font-bold">Gridlock</h1>
 
       {!hasAnyValidMoves && (
