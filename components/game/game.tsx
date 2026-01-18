@@ -171,6 +171,7 @@ export function Game() {
           validMoves={validMoves}
           selectedPiece={selectedPiece}
           pendingAction={pendingAction}
+          lockouts={gameState.lockouts}
           onPieceSelect={handlePieceSelect}
           onMoveSelect={handleMoveSelect}
         />
@@ -219,17 +220,6 @@ export function Game() {
           </button>
         </div>
       </div>
-
-      {(gameState.lockouts[currentPlayer].pawn.length > 0 ||
-        gameState.lockouts[currentPlayer].tile.length > 0) && (
-        <div className="border border-black bg-[#fdd] p-2.5 text-sm">
-          Locked directions:{" "}
-          {[
-            ...gameState.lockouts[currentPlayer].pawn,
-            ...gameState.lockouts[currentPlayer].tile,
-          ].join(", ")}
-        </div>
-      )}
     </div>
   );
 }

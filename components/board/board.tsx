@@ -1,7 +1,27 @@
 import type { ReactNode } from "react";
 import { twMerge } from "tailwind-merge";
-import type { Action, GameState, Player, Position, TileId } from "~/lib/game";
+import type {
+  Action,
+  CardinalDirection,
+  Direction,
+  GameState,
+  Lockouts,
+  Player,
+  Position,
+  TileId,
+} from "~/lib/game";
 import { applyDirection, BOARD_SIZE, positionsEqual } from "~/lib/game";
+
+const LOCKOUT_POSITION_CLASSES: Record<Direction, string> = {
+  U: "top-0 left-1/2 -translate-x-1/2 -translate-y-1/2",
+  D: "bottom-0 left-1/2 -translate-x-1/2 translate-y-1/2",
+  L: "left-0 top-1/2 -translate-x-1/2 -translate-y-1/2",
+  R: "right-0 top-1/2 translate-x-1/2 -translate-y-1/2",
+  UL: "top-0 left-0 -translate-x-1/2 -translate-y-1/2",
+  UR: "top-0 right-0 translate-x-1/2 -translate-y-1/2",
+  DL: "bottom-0 left-0 -translate-x-1/2 translate-y-1/2",
+  DR: "bottom-0 right-0 translate-x-1/2 translate-y-1/2",
+};
 
 type ValidMove = {
   position: Position;
@@ -15,6 +35,7 @@ type BoardProps = {
   validMoves: ValidMove[];
   selectedPiece: "pawn" | TileId | null;
   pendingAction: Action | null;
+  lockouts: { 1: Lockouts; 2: Lockouts };
   onPieceSelect: (piece: "pawn" | TileId) => void;
   onMoveSelect: (position: Position) => void;
 };
@@ -30,6 +51,8 @@ type CellProps = {
   isSelectingPawn: boolean;
   canSelectPawn: boolean;
   canSelectTile: boolean;
+  pawnLockouts: CardinalDirection[];
+  tileLockouts: Direction[];
   onClick: () => void;
 };
 
@@ -43,6 +66,8 @@ function Cell({
   isSelectingPawn,
   canSelectPawn,
   canSelectTile,
+  pawnLockouts,
+  tileLockouts,
   onClick,
 }: CellProps) {
   const isClickable = isValidDestination || canSelectPawn || canSelectTile;
@@ -96,6 +121,30 @@ function Cell({
           {tile.id}
         </div>
       )}
+
+      {/* Pawn lockout indicators */}
+      {isPawn &&
+        pawnLockouts.map((dir) => (
+          <div
+            key={`pawn-lock-${dir}`}
+            className={twMerge(
+              "bg-board-lockout absolute z-10 size-2.5 rounded-full border",
+              LOCKOUT_POSITION_CLASSES[dir],
+            )}
+          />
+        ))}
+
+      {/* Tile lockout indicators */}
+      {tile &&
+        tileLockouts.map((dir) => (
+          <div
+            key={`tile-lock-${dir}`}
+            className={twMerge(
+              "bg-board-lockout absolute z-10 size-2.5 rounded-full border",
+              LOCKOUT_POSITION_CLASSES[dir],
+            )}
+          />
+        ))}
     </div>
   );
 }
@@ -106,6 +155,7 @@ export function Board({
   validMoves,
   selectedPiece,
   pendingAction,
+  lockouts,
   onPieceSelect,
   onMoveSelect,
 }: BoardProps) {
@@ -150,6 +200,13 @@ export function Board({
         ? positionsEqual(pendingDestination, pos)
         : false;
 
+      // Collect lockouts for this cell
+      const pawnLockouts: CardinalDirection[] = isPawn
+        ? [...lockouts[1].pawn, ...lockouts[2].pawn]
+        : [];
+
+      const tileLockouts: Direction[] = tile ? lockouts[tile.player].tiles[tile.id] : [];
+
       const handleClick = () => {
         if (isValidDestination) {
           onMoveSelect(pos);
@@ -173,6 +230,8 @@ export function Board({
           isSelectingPawn={isSelectingPawn}
           canSelectPawn={canSelectPawn}
           canSelectTile={canSelectTile}
+          pawnLockouts={pawnLockouts}
+          tileLockouts={tileLockouts}
           onClick={handleClick}
         />,
       );

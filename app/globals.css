@@ -12,6 +12,7 @@
   --board-pending: #fcd483;
   --board-player1-tile: #99ff99;
   --board-player2-tile: #9999ff;
+  --board-lockout: #ed5c5c;
 }
 
 @theme {
@@ -26,6 +27,7 @@
   --color-board-pending: var(--board-pending);
   --color-board-player1-tile: var(--board-player1-tile);
   --color-board-player2-tile: var(--board-player2-tile);
+  --color-board-lockout: var(--board-lockout);
 }
 
 /*@media (prefers-color-scheme: dark) {

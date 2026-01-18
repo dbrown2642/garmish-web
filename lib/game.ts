@@ -24,9 +24,11 @@ export type Tile = {
   scored: boolean;
 };
 
+export type TileLockouts = Record<TileId, Direction[]>;
+
 export type Lockouts = {
   pawn: CardinalDirection[];
-  tile: Direction[];
+  tiles: TileLockouts;
 };
 
 export type GameState = {
@@ -91,8 +93,8 @@ export function createInitialState(): GameState {
     scores: { 1: 0, 2: 0 },
     winner: null,
     lockouts: {
-      1: { pawn: [], tile: [] },
-      2: { pawn: [], tile: [] },
+      1: { pawn: [], tiles: { A: [], B: [], C: [] } },
+      2: { pawn: [], tiles: { A: [], B: [], C: [] } },
     },
   };
 }
@@ -108,11 +110,11 @@ export function getValidTileMoves(
   player: Player,
 ): { tileId: TileId; direction: Direction; destination: Position }[] {
   const playerTiles = state.tiles.filter((t) => t.player === player && !t.scored);
-  const lockedDirections = state.lockouts[player].tile;
 
   const moves: { tileId: TileId; direction: Direction; destination: Position }[] = [];
 
   for (const tile of playerTiles) {
+    const lockedDirections = state.lockouts[player].tiles[tile.id];
     for (const dir of ALL_DIRECTIONS) {
       if (lockedDirections.includes(dir)) continue;
       const destination = applyDirection(tile.position, dir);
@@ -150,8 +152,22 @@ export function resolve(state: GameState, p1Action: Action, p2Action: Action): R
     scores: { ...state.scores },
     winner: state.winner,
     lockouts: {
-      1: { pawn: [...state.lockouts[1].pawn], tile: [...state.lockouts[1].tile] },
-      2: { pawn: [...state.lockouts[2].pawn], tile: [...state.lockouts[2].tile] },
+      1: {
+        pawn: [...state.lockouts[1].pawn],
+        tiles: {
+          A: [...state.lockouts[1].tiles.A],
+          B: [...state.lockouts[1].tiles.B],
+          C: [...state.lockouts[1].tiles.C],
+        },
+      },
+      2: {
+        pawn: [...state.lockouts[2].pawn],
+        tiles: {
+          A: [...state.lockouts[2].tiles.A],
+          B: [...state.lockouts[2].tiles.B],
+          C: [...state.lockouts[2].tiles.C],
+        },
+      },
     },
   };
 
@@ -197,8 +213,8 @@ export function resolve(state: GameState, p1Action: Action, p2Action: Action): R
     if (positionsEqual(dest1, dest2)) {
       // Same destination: lockout
       lockout = true;
-      newState.lockouts[1].tile.push(p1Action.direction);
-      newState.lockouts[2].tile.push(p2Action.direction);
+      newState.lockouts[1].tiles[p1Action.tileId].push(p1Action.direction);
+      newState.lockouts[2].tiles[p2Action.tileId].push(p2Action.direction);
     } else {
       // Check blocking for each tile
       // Tile is blocked if destination has opponent tile that didn't move
@@ -280,8 +296,8 @@ export function resolve(state: GameState, p1Action: Action, p2Action: Action): R
 
     // Clear lockouts on successful resolution
     newState.lockouts = {
-      1: { pawn: [], tile: [] },
-      2: { pawn: [], tile: [] },
+      1: { pawn: [], tiles: { A: [], B: [], C: [] } },
+      2: { pawn: [], tiles: { A: [], B: [], C: [] } },
     };
   }
 
