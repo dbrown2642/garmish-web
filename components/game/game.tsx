@@ -138,7 +138,7 @@ export function Game() {
             setPendingAction(null);
             setSelectedPiece(null);
           }}
-          className="border border-black bg-white px-5 py-2.5 hover:bg-black hover:text-white"
+          className="border-foreground hover:bg-foreground bg-background hover:text-background border px-5 py-2.5"
         >
           Reset Game
         </button>
@@ -156,7 +156,9 @@ export function Game() {
       <h1 className="mb-5 text-2xl font-bold">Gridlock</h1>
 
       {!hasAnyValidMoves && (
-        <div className="mb-5 border border-black bg-[#fdd] p-2.5">No valid moves available!</div>
+        <div className="border-foreground mb-5 border bg-[#fdd] p-2.5">
+          No valid moves available!
+        </div>
       )}
 
       <div className="mb-5 flex gap-6">
@@ -198,9 +200,9 @@ export function Game() {
             onClick={handleClear}
             disabled={!pendingAction && !selectedPiece}
             className={twMerge(
-              "border border-black bg-white px-5 py-2",
+              "border-foreground bg-background border px-5 py-2",
               pendingAction || selectedPiece
-                ? "cursor-pointer hover:bg-black hover:text-white"
+                ? "hover:bg-foreground hover:text-background cursor-pointer"
                 : "cursor-not-allowed opacity-30",
             )}
           >
@@ -210,9 +212,9 @@ export function Game() {
             onClick={handleConfirm}
             disabled={!pendingAction}
             className={twMerge(
-              "border border-black bg-black px-5 py-2 text-white",
+              "border-foreground bg-foreground text-background border px-5 py-2",
               pendingAction
-                ? "cursor-pointer hover:bg-white hover:text-black"
+                ? "hover:text-foreground hover:bg-background cursor-pointer"
                 : "cursor-not-allowed opacity-30",
             )}
           >

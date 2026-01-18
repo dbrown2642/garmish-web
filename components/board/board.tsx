@@ -5,22 +5,69 @@ import type {
   CardinalDirection,
   Direction,
   GameState,
-  Lockouts,
   Player,
+  PlayerLockouts,
   Position,
   TileId,
 } from "~/lib/game";
-import { applyDirection, BOARD_SIZE, positionsEqual } from "~/lib/game";
+import { applyDirection, BOARD_SIZE, getDeadCells, positionsEqual } from "~/lib/game";
 
 const LOCKOUT_POSITION_CLASSES: Record<Direction, string> = {
-  U: "top-0 left-1/2 -translate-x-1/2 -translate-y-1/2",
-  D: "bottom-0 left-1/2 -translate-x-1/2 translate-y-1/2",
-  L: "left-0 top-1/2 -translate-x-1/2 -translate-y-1/2",
-  R: "right-0 top-1/2 translate-x-1/2 -translate-y-1/2",
-  UL: "top-0 left-0 -translate-x-1/2 -translate-y-1/2",
-  UR: "top-0 right-0 translate-x-1/2 -translate-y-1/2",
-  DL: "bottom-0 left-0 -translate-x-1/2 translate-y-1/2",
-  DR: "bottom-0 right-0 translate-x-1/2 translate-y-1/2",
+  U: "top-0 left-1/2 -translate-x-1/2",
+  D: "bottom-0 left-1/2 -translate-x-1/2",
+  L: "left-0 top-1/2 -translate-y-1/2",
+  R: "right-0 top-1/2 -translate-y-1/2",
+  UL: "top-0 left-0",
+  UR: "top-0 right-0",
+  DL: "bottom-0 left-0",
+  DR: "bottom-0 right-0",
+};
+
+// SVG triangle points for each direction (pointing inward from edge)
+// Cardinal directions use 24x12 viewBox (wider), diagonals use 12x12
+const LOCKOUT_TRIANGLES: Record<Direction, string> = {
+  U: "0,0 12,12 24,0",
+  D: "0,12 12,0 24,12",
+  L: "0,0 12,12 0,24",
+  R: "12,0 0,12 12,24",
+  UL: "0,0 12,0 0,12",
+  UR: "0,0 12,0 12,12",
+  DL: "0,0 0,12 12,12",
+  DR: "12,0 0,12 12,12",
+};
+
+const LOCKOUT_VIEWBOX: Record<Direction, string> = {
+  U: "0 0 24 12",
+  D: "0 0 24 12",
+  L: "0 0 12 24",
+  R: "0 0 12 24",
+  UL: "0 0 12 12",
+  UR: "0 0 12 12",
+  DL: "0 0 12 12",
+  DR: "0 0 12 12",
+};
+
+const LOCKOUT_SIZE_CLASSES: Record<Direction, string> = {
+  U: "w-5 h-2.5",
+  D: "w-5 h-2.5",
+  L: "w-2.5 h-5",
+  R: "w-2.5 h-5",
+  UL: "size-2.5",
+  UR: "size-2.5",
+  DL: "size-2.5",
+  DR: "size-2.5",
+};
+
+// Offset to shift SVG outward by 0.5px to account for centered stroke
+const LOCKOUT_OFFSETS: Record<Direction, React.CSSProperties> = {
+  U: { top: "-0.5px" },
+  D: { bottom: "-0.5px" },
+  L: { left: "-0.5px" },
+  R: { right: "-0.5px" },
+  UL: { top: "-0.5px", left: "-0.5px" },
+  UR: { top: "-0.5px", right: "-0.5px" },
+  DL: { bottom: "-0.5px", left: "-0.5px" },
+  DR: { bottom: "-0.5px", right: "-0.5px" },
 };
 
 type ValidMove = {
@@ -35,7 +82,7 @@ type BoardProps = {
   validMoves: ValidMove[];
   selectedPiece: "pawn" | TileId | null;
   pendingAction: Action | null;
-  lockouts: { 1: Lockouts; 2: Lockouts };
+  lockouts: PlayerLockouts | null;
   onPieceSelect: (piece: "pawn" | TileId) => void;
   onMoveSelect: (position: Position) => void;
 };
@@ -44,6 +91,7 @@ type CellProps = {
   position: Position;
   isPawn: boolean;
   tile: GameState["tiles"][number] | undefined;
+  isDeadCell: boolean;
   isValidDestination: boolean;
   isSelected: boolean;
   isPendingDestination: boolean;
@@ -51,7 +99,8 @@ type CellProps = {
   isSelectingPawn: boolean;
   canSelectPawn: boolean;
   canSelectTile: boolean;
-  pawnLockouts: CardinalDirection[];
+  pawnLockoutsP1: CardinalDirection[];
+  pawnLockoutsP2: CardinalDirection[];
   tileLockouts: Direction[];
   onClick: () => void;
 };
@@ -59,6 +108,7 @@ type CellProps = {
 function Cell({
   isPawn,
   tile,
+  isDeadCell,
   isValidDestination,
   isSelected,
   isPendingDestination,
@@ -66,7 +116,8 @@ function Cell({
   isSelectingPawn,
   canSelectPawn,
   canSelectTile,
-  pawnLockouts,
+  pawnLockoutsP1,
+  pawnLockoutsP2,
   tileLockouts,
   onClick,
 }: CellProps) {
@@ -74,6 +125,7 @@ function Cell({
   const showPawnHover = isValidDestination && isSelectingPawn && !isPawn;
 
   const getBgColor = (): string => {
+    if (isDeadCell) return "bg-board-dead-cell";
     // Pending tile move destination gets orange background
     if (isPendingDestination && !isPendingPawnMove) return "bg-board-pending";
     if (isSelected) return "bg-board-pending";
@@ -96,23 +148,27 @@ function Cell({
     <div
       onClick={onClick}
       className={twMerge(
-        "group relative flex aspect-square cursor-default items-center justify-center border-r border-b border-black",
+        "group border-foreground relative flex aspect-square cursor-default items-center justify-center border-r border-b",
         getBgColor(),
         isClickable && "cursor-pointer",
         getHoverColor(),
       )}
     >
       {/* Actual pawn */}
-      {isPawn && <div className="size-6 rounded-full bg-black" />}
+      {isPawn && (
+        <div className="bg-background flex size-7 items-center justify-center rounded-full border">
+          <div className="bg-foreground size-5 rounded-full"></div>
+        </div>
+      )}
 
       {/* Pending pawn destination - show orange pawn */}
       {isPendingDestination && isPendingPawnMove && !isPawn && (
-        <div className="bg-board-pending size-6 rounded-full border" />
+        <div className="bg-board-pending size-7 rounded-full border" />
       )}
 
       {/* Hover preview pawn for valid pawn destinations */}
       {showPawnHover && !isPendingDestination && (
-        <div className="bg-board-pending hidden size-6 rounded-full border group-hover:block" />
+        <div className="bg-board-pending hidden size-7 rounded-full border group-hover:block" />
       )}
 
       {tile && (
@@ -124,26 +180,58 @@ function Cell({
 
       {/* Pawn lockout indicators */}
       {isPawn &&
-        pawnLockouts.map((dir) => (
-          <div
-            key={`pawn-lock-${dir}`}
-            className={twMerge(
-              "bg-board-lockout absolute z-10 size-2.5 rounded-full border",
-              LOCKOUT_POSITION_CLASSES[dir],
-            )}
-          />
-        ))}
+        (() => {
+          // Combine lockouts: shared directions get red, otherwise player color
+          const allDirs = new Set([...pawnLockoutsP1, ...pawnLockoutsP2]);
+          return Array.from(allDirs).map((dir) => {
+            const isShared = pawnLockoutsP1.includes(dir) && pawnLockoutsP2.includes(dir);
+            const isP1Only = pawnLockoutsP1.includes(dir) && !pawnLockoutsP2.includes(dir);
+            const fillClass = isShared
+              ? "fill-board-lockout"
+              : isP1Only
+                ? "fill-board-player1-tile"
+                : "fill-board-player2-tile";
+
+            return (
+              <svg
+                key={`pawn-lock-${dir}`}
+                className={twMerge(
+                  "absolute z-10",
+                  LOCKOUT_SIZE_CLASSES[dir],
+                  LOCKOUT_POSITION_CLASSES[dir],
+                )}
+                style={LOCKOUT_OFFSETS[dir]}
+                viewBox={LOCKOUT_VIEWBOX[dir]}
+              >
+                <polygon
+                  points={LOCKOUT_TRIANGLES[dir]}
+                  className={twMerge(fillClass, "stroke-foreground")}
+                  strokeWidth="1"
+                />
+              </svg>
+            );
+          });
+        })()}
 
       {/* Tile lockout indicators */}
       {tile &&
         tileLockouts.map((dir) => (
-          <div
+          <svg
             key={`tile-lock-${dir}`}
             className={twMerge(
-              "bg-board-lockout absolute z-10 size-2.5 rounded-full border",
+              "absolute z-10",
+              LOCKOUT_SIZE_CLASSES[dir],
               LOCKOUT_POSITION_CLASSES[dir],
             )}
-          />
+            style={LOCKOUT_OFFSETS[dir]}
+            viewBox={LOCKOUT_VIEWBOX[dir]}
+          >
+            <polygon
+              points={LOCKOUT_TRIANGLES[dir]}
+              className="fill-board-lockout stroke-foreground"
+              strokeWidth="1"
+            />
+          </svg>
         ))}
     </div>
   );
@@ -176,6 +264,7 @@ export function Board({
 
   const isPendingPawnMove = pendingAction?.type === "vote";
   const isSelectingPawn = selectedPiece === "pawn";
+  const deadCells = getDeadCells(state);
 
   const cells: ReactNode[] = [];
 
@@ -185,6 +274,7 @@ export function Board({
 
       const isPawn = positionsEqual(state.pawn, pos);
       const tile = state.tiles.find((t) => !t.scored && positionsEqual(t.position, pos));
+      const isDeadCell = deadCells.some((dead) => positionsEqual(dead, pos));
 
       const isValidDestination = validMoves.some((m) => positionsEqual(m.position, pos));
 
@@ -201,11 +291,11 @@ export function Board({
         : false;
 
       // Collect lockouts for this cell
-      const pawnLockouts: CardinalDirection[] = isPawn
-        ? [...lockouts[1].pawn, ...lockouts[2].pawn]
-        : [];
+      const pawnLockoutsP1: CardinalDirection[] = isPawn && lockouts ? lockouts[1].pawn : [];
+      const pawnLockoutsP2: CardinalDirection[] = isPawn && lockouts ? lockouts[2].pawn : [];
 
-      const tileLockouts: Direction[] = tile ? lockouts[tile.player].tiles[tile.id] : [];
+      const tileLockouts: Direction[] =
+        tile && lockouts ? lockouts[tile.player].tiles[tile.id] : [];
 
       const handleClick = () => {
         if (isValidDestination) {
@@ -223,6 +313,7 @@ export function Board({
           position={pos}
           isPawn={isPawn}
           tile={tile}
+          isDeadCell={isDeadCell}
           isValidDestination={isValidDestination}
           isSelected={isSelected}
           isPendingDestination={isPendingDestination}
@@ -230,7 +321,8 @@ export function Board({
           isSelectingPawn={isSelectingPawn}
           canSelectPawn={canSelectPawn}
           canSelectTile={canSelectTile}
-          pawnLockouts={pawnLockouts}
+          pawnLockoutsP1={pawnLockoutsP1}
+          pawnLockoutsP2={pawnLockoutsP2}
           tileLockouts={tileLockouts}
           onClick={handleClick}
         />,
@@ -263,7 +355,7 @@ export function Board({
 
         {/* Grid */}
         <div
-          className="grid border-t border-l border-black"
+          className="border-foreground grid border-t border-l"
           style={{ gridTemplateColumns: `repeat(${BOARD_SIZE}, 1fr)` }}
         >
           {cells}

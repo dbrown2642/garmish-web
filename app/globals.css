@@ -13,6 +13,7 @@
   --board-player1-tile: #99ff99;
   --board-player2-tile: #9999ff;
   --board-lockout: #ed5c5c;
+  --board-dead-cell: #171717;
 }
 
 @theme {
@@ -28,6 +29,7 @@
   --color-board-player1-tile: var(--board-player1-tile);
   --color-board-player2-tile: var(--board-player2-tile);
   --color-board-lockout: var(--board-lockout);
+  --color-board-dead-cell: var(--board-dead-cell);
 }
 
 /*@media (prefers-color-scheme: dark) {

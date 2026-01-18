@@ -31,12 +31,14 @@ export type Lockouts = {
   tiles: TileLockouts;
 };
 
+export type PlayerLockouts = { 1: Lockouts; 2: Lockouts };
+
 export type GameState = {
   pawn: Position;
   tiles: Tile[];
   scores: { 1: number; 2: number };
   winner: Player | null;
-  lockouts: { 1: Lockouts; 2: Lockouts };
+  lockouts: PlayerLockouts | null;
 };
 
 // Constants
@@ -92,17 +94,60 @@ export function createInitialState(): GameState {
     tiles: INITIAL_TILES.map((t) => ({ ...t, position: { ...t.position } })),
     scores: { 1: 0, 2: 0 },
     winner: null,
-    lockouts: {
-      1: { pawn: [], tiles: { A: [], B: [], C: [] } },
-      2: { pawn: [], tiles: { A: [], B: [], C: [] } },
+    lockouts: null,
+  };
+}
+
+function createEmptyLockouts(): PlayerLockouts {
+  return {
+    1: { pawn: [], tiles: { A: [], B: [], C: [] } },
+    2: { pawn: [], tiles: { A: [], B: [], C: [] } },
+  };
+}
+
+function cloneLockouts(lockouts: PlayerLockouts): PlayerLockouts {
+  return {
+    1: {
+      pawn: [...lockouts[1].pawn],
+      tiles: {
+        A: [...lockouts[1].tiles.A],
+        B: [...lockouts[1].tiles.B],
+        C: [...lockouts[1].tiles.C],
+      },
+    },
+    2: {
+      pawn: [...lockouts[2].pawn],
+      tiles: {
+        A: [...lockouts[2].tiles.A],
+        B: [...lockouts[2].tiles.B],
+        C: [...lockouts[2].tiles.C],
+      },
     },
   };
+}
+
+// Dead cells
+
+export function getDeadCells(state: GameState): Position[] {
+  return state.tiles.filter((t) => t.scored).map((t) => t.position);
+}
+
+export function isDeadCell(state: GameState, pos: Position): boolean {
+  return getDeadCells(state).some((dead) => positionsEqual(dead, pos));
 }
 
 // Valid moves
 
 export function getValidPawnDirections(state: GameState, player: Player): CardinalDirection[] {
-  return CARDINAL_DIRECTIONS.filter((dir) => !state.lockouts[player].pawn.includes(dir));
+  const deadCells = getDeadCells(state);
+  return CARDINAL_DIRECTIONS.filter((dir) => {
+    // Check lockouts
+    if (state.lockouts?.[player].pawn.includes(dir)) return false;
+    // Check if destination is a dead cell
+    const dest = applyDirection(state.pawn, dir);
+    if (deadCells.some((dead) => positionsEqual(dead, dest))) return false;
+    return true;
+  });
 }
 
 export function getValidTileMoves(
@@ -113,11 +158,20 @@ export function getValidTileMoves(
 
   const moves: { tileId: TileId; direction: Direction; destination: Position }[] = [];
 
+  const deadCells = getDeadCells(state);
+
   for (const tile of playerTiles) {
-    const lockedDirections = state.lockouts[player].tiles[tile.id];
+    const lockedDirections = state.lockouts?.[player].tiles[tile.id] ?? [];
     for (const dir of ALL_DIRECTIONS) {
       if (lockedDirections.includes(dir)) continue;
       const destination = applyDirection(tile.position, dir);
+      // Filter out dead cell destinations
+      if (deadCells.some((dead) => positionsEqual(dead, destination))) continue;
+      // Filter out destinations occupied by own tiles
+      const ownTileAtDest = playerTiles.some(
+        (t) => t.id !== tile.id && positionsEqual(t.position, destination),
+      );
+      if (ownTileAtDest) continue;
       moves.push({ tileId: tile.id, direction: dir, destination });
     }
   }
@@ -151,24 +205,7 @@ export function resolve(state: GameState, p1Action: Action, p2Action: Action): R
     tiles: state.tiles.map((t) => ({ ...t, position: { ...t.position } })),
     scores: { ...state.scores },
     winner: state.winner,
-    lockouts: {
-      1: {
-        pawn: [...state.lockouts[1].pawn],
-        tiles: {
-          A: [...state.lockouts[1].tiles.A],
-          B: [...state.lockouts[1].tiles.B],
-          C: [...state.lockouts[1].tiles.C],
-        },
-      },
-      2: {
-        pawn: [...state.lockouts[2].pawn],
-        tiles: {
-          A: [...state.lockouts[2].tiles.A],
-          B: [...state.lockouts[2].tiles.B],
-          C: [...state.lockouts[2].tiles.C],
-        },
-      },
-    },
+    lockouts: state.lockouts ? cloneLockouts(state.lockouts) : null,
   };
 
   let lockout = false;
@@ -181,13 +218,23 @@ export function resolve(state: GameState, p1Action: Action, p2Action: Action): R
     if (dir1 === dir2) {
       // Same direction: move 2 spaces
       const vec = DIRECTION_VECTORS[dir1];
-      newState.pawn = {
+      const dest = {
         x: wrap(state.pawn.x + vec.x * 2),
         y: wrap(state.pawn.y + vec.y * 2),
       };
+      // Check if destination is a dead cell
+      if (isDeadCell(state, dest)) {
+        lockout = true;
+        if (!newState.lockouts) newState.lockouts = createEmptyLockouts();
+        newState.lockouts[1].pawn.push(dir1);
+        newState.lockouts[2].pawn.push(dir2);
+      } else {
+        newState.pawn = dest;
+      }
     } else if (areOppositeDirections(dir1, dir2)) {
       // Opposite: lockout
       lockout = true;
+      if (!newState.lockouts) newState.lockouts = createEmptyLockouts();
       newState.lockouts[1].pawn.push(dir1);
       newState.lockouts[2].pawn.push(dir2);
     } else {
@@ -195,10 +242,19 @@ export function resolve(state: GameState, p1Action: Action, p2Action: Action): R
       const vec1 = DIRECTION_VECTORS[dir1];
       const vec2 = DIRECTION_VECTORS[dir2];
       const sum = addVectors(vec1, vec2);
-      newState.pawn = {
+      const dest = {
         x: wrap(state.pawn.x + sum.x),
         y: wrap(state.pawn.y + sum.y),
       };
+      // Check if destination is a dead cell
+      if (isDeadCell(state, dest)) {
+        lockout = true;
+        if (!newState.lockouts) newState.lockouts = createEmptyLockouts();
+        newState.lockouts[1].pawn.push(dir1);
+        newState.lockouts[2].pawn.push(dir2);
+      } else {
+        newState.pawn = dest;
+      }
     }
   }
 
@@ -213,6 +269,7 @@ export function resolve(state: GameState, p1Action: Action, p2Action: Action): R
     if (positionsEqual(dest1, dest2)) {
       // Same destination: lockout
       lockout = true;
+      if (!newState.lockouts) newState.lockouts = createEmptyLockouts();
       newState.lockouts[1].tiles[p1Action.tileId].push(p1Action.direction);
       newState.lockouts[2].tiles[p2Action.tileId].push(p2Action.direction);
     } else {
@@ -239,6 +296,11 @@ export function resolve(state: GameState, p1Action: Action, p2Action: Action): R
       }
       if (!tile2Blocked) {
         tile2.position = dest2;
+      }
+
+      // If both tiles were blocked and there's an active lockout session, continue it
+      if (tile1Blocked && tile2Blocked && state.lockouts !== null) {
+        lockout = true;
       }
     }
   }
@@ -295,10 +357,7 @@ export function resolve(state: GameState, p1Action: Action, p2Action: Action): R
     }
 
     // Clear lockouts on successful resolution
-    newState.lockouts = {
-      1: { pawn: [], tiles: { A: [], B: [], C: [] } },
-      2: { pawn: [], tiles: { A: [], B: [], C: [] } },
-    };
+    newState.lockouts = null;
   }
 
   return { newState, lockout };
