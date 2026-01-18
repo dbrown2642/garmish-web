@@ -8,34 +8,34 @@ export type Direction = CardinalDirection | DiagonalDirection;
 
 export type TileId = "A" | "B" | "C";
 
-export interface Position {
+export type Position = {
   x: number;
   y: number;
-}
+};
 
 export type Action =
   | { type: "vote"; direction: CardinalDirection }
   | { type: "moveTile"; tileId: TileId; direction: Direction };
 
-export interface Tile {
+export type Tile = {
   id: TileId;
   player: Player;
   position: Position;
   scored: boolean;
-}
+};
 
-export interface Lockouts {
+export type Lockouts = {
   pawn: CardinalDirection[];
   tile: Direction[];
-}
+};
 
-export interface GameState {
+export type GameState = {
   pawn: Position;
   tiles: Tile[];
   scores: { 1: number; 2: number };
   winner: Player | null;
   lockouts: { 1: Lockouts; 2: Lockouts };
-}
+};
 
 // Constants
 
@@ -138,10 +138,10 @@ function addVectors(a: Position, b: Position): Position {
   return { x: a.x + b.x, y: a.y + b.y };
 }
 
-interface ResolutionResult {
+type ResolutionResult = {
   newState: GameState;
   lockout: boolean;
-}
+};
 
 export function resolve(state: GameState, p1Action: Action, p2Action: Action): ResolutionResult {
   const newState: GameState = {
@@ -228,28 +228,33 @@ export function resolve(state: GameState, p1Action: Action, p2Action: Action): R
   }
 
   // Case C: One voted, one moved tile
-  else {
-    const voteAction =
-      p1Action.type === "vote"
-        ? p1Action
-        : (p2Action as { type: "vote"; direction: CardinalDirection });
-    const moveAction =
-      p1Action.type === "moveTile"
-        ? p1Action
-        : (p2Action as { type: "moveTile"; tileId: TileId; direction: Direction });
-    const movePlayer: Player = p1Action.type === "moveTile" ? 1 : 2;
-
+  else if (p1Action.type === "vote" && p2Action.type === "moveTile") {
     // Pawn moves 1 space in voted direction
-    newState.pawn = applyDirection(state.pawn, voteAction.direction);
+    newState.pawn = applyDirection(state.pawn, p1Action.direction);
 
     // Tile attempts to move
-    const tile = newState.tiles.find((t) => t.player === movePlayer && t.id === moveAction.tileId)!;
-    const dest = applyDirection(tile.position, moveAction.direction);
+    const tile = newState.tiles.find((t) => t.player === 2 && t.id === p2Action.tileId)!;
+    const dest = applyDirection(tile.position, p2Action.direction);
 
     // Blocked if destination has opponent tile
-    const opponentPlayer = movePlayer === 1 ? 2 : 1;
     const blocked = newState.tiles.some(
-      (t) => t.player === opponentPlayer && !t.scored && positionsEqual(t.position, dest),
+      (t) => t.player === 1 && !t.scored && positionsEqual(t.position, dest),
+    );
+
+    if (!blocked) {
+      tile.position = dest;
+    }
+  } else if (p1Action.type === "moveTile" && p2Action.type === "vote") {
+    // Pawn moves 1 space in voted direction
+    newState.pawn = applyDirection(state.pawn, p2Action.direction);
+
+    // Tile attempts to move
+    const tile = newState.tiles.find((t) => t.player === 1 && t.id === p1Action.tileId)!;
+    const dest = applyDirection(tile.position, p1Action.direction);
+
+    // Blocked if destination has opponent tile
+    const blocked = newState.tiles.some(
+      (t) => t.player === 2 && !t.scored && positionsEqual(t.position, dest),
     );
 
     if (!blocked) {

@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useState } from "react";
+import { useCallback, useMemo, useState } from "react";
 import { twMerge } from "tailwind-merge";
 import { Board } from "~/components/board";
 import type {
@@ -22,12 +22,18 @@ import {
 
 type Phase = "p1-select" | "p2-select";
 
-interface ValidMove {
-  position: Position;
-  type: "pawn" | "tile";
-  tileId?: TileId;
-  direction: Direction;
-}
+type ValidMove =
+  | {
+      type: "pawn";
+      position: Position;
+      direction: CardinalDirection;
+    }
+  | {
+      type: "tile";
+      position: Position;
+      tileId: TileId;
+      direction: Direction;
+    };
 
 export function Game() {
   const [gameState, setGameState] = useState<GameState>(createInitialState);
@@ -38,7 +44,7 @@ export function Game() {
 
   const currentPlayer: Player = phase.startsWith("p1") ? 1 : 2;
 
-  const getValidMoves = useCallback((): ValidMove[] => {
+  const validMoves = useMemo((): ValidMove[] => {
     if (!selectedPiece) return [];
 
     if (selectedPiece === "pawn") {
@@ -71,7 +77,6 @@ export function Game() {
 
   const handleMoveSelect = useCallback(
     (position: Position) => {
-      const validMoves = getValidMoves();
       const move = validMoves.find(
         (m) => m.position.x === position.x && m.position.y === position.y,
       );
@@ -80,18 +85,18 @@ export function Game() {
       if (move.type === "pawn") {
         setPendingAction({
           type: "vote",
-          direction: move.direction as CardinalDirection,
+          direction: move.direction,
         });
       } else {
         setPendingAction({
           type: "moveTile",
-          tileId: move.tileId!,
+          tileId: move.tileId,
           direction: move.direction,
         });
       }
       setSelectedPiece(null);
     },
-    [getValidMoves],
+    [validMoves],
   );
 
   const handleConfirm = useCallback(() => {
@@ -101,18 +106,10 @@ export function Game() {
       setP1Action(pendingAction);
       setPendingAction(null);
       setPhase("p2-select");
-    } else if (phase === "p2-select") {
-      // Resolve immediately with both actions
-      const { newState, lockout } = resolve(gameState, p1Action!, pendingAction);
+    } else if (phase === "p2-select" && p1Action) {
+      const { newState } = resolve(gameState, p1Action, pendingAction);
       setGameState(newState);
-
-      if (lockout) {
-        // Reset for re-selection
-        setP1Action(null);
-      } else {
-        // Move to next turn
-        setP1Action(null);
-      }
+      setP1Action(null);
       setPendingAction(null);
       setPhase("p1-select");
     }
@@ -122,8 +119,6 @@ export function Game() {
     setPendingAction(null);
     setSelectedPiece(null);
   }, []);
-
-  const validMoves = getValidMoves();
 
   // Winner screen
   if (gameState.winner) {
@@ -187,11 +182,13 @@ export function Game() {
         <div className="mb-2.5">
           {pendingAction ? (
             <div>
-              Selected: {pendingAction.type === "vote" ? "P" : pendingAction.tileId}{" "}
-              {pendingAction.type === "vote" ? pendingAction.direction : pendingAction.direction}
+              Selected: {pendingAction.type === "vote" ? "Pawn" : `Tile ${pendingAction.tileId}`} →{" "}
+              {pendingAction.direction}
             </div>
+          ) : selectedPiece ? (
+            <div>Selected: {selectedPiece === "pawn" ? "Pawn" : `Tile ${selectedPiece}`}</div>
           ) : (
-            <div>Selected: {selectedPiece || "P"} (no direction)</div>
+            <div>Select a piece to move</div>
           )}
         </div>
         <button
