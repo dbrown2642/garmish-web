@@ -19,6 +19,17 @@
 
 First player to score all 3 of their tiles wins. Tiles are scored when the pawn lands on them.
 
+## Dead Cells
+
+When a tile is scored, that cell becomes a **dead cell**:
+
+- Dead cells are permanently blocked for the rest of the game
+- Neither tiles nor the pawn can move into a dead cell
+- Dead cells are not available as destinations when selecting moves
+- The pawn remains inside the dead cell until it is moved by one or both players
+- If both players vote same direction and the 2-space destination is a dead cell: **lockout occurs**
+- If votes produce a diagonal and the diagonal destination is a dead cell: **lockout occurs**
+
 ## Turn Structure
 
 ### 1. Selection Phase
@@ -77,6 +88,7 @@ When lockout occurs:
 ### Tile Blocking
 
 - Tiles cannot occupy same space (no stacking)
+- Moving into space occupied by own tile: **not a valid move**
 - Moving into space with opponent's stationary tile: move fails, tile stays in place
 - Moving into space opponent is vacating: move succeeds
 

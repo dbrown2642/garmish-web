@@ -171,12 +171,7 @@ function Cell({
         <div className="bg-board-pending hidden size-7 rounded-full border group-hover:block" />
       )}
 
-      {tile && (
-        <div className="absolute text-xs leading-none font-bold">
-          {tile.player}
-          {tile.id}
-        </div>
-      )}
+      {tile && <div className="absolute text-xs leading-none font-bold" />}
 
       {/* Pawn lockout indicators */}
       {isPawn &&
