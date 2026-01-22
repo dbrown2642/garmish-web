@@ -1,4 +1,6 @@
-// Types
+// ============================================================================
+// TYPES
+// ============================================================================
 
 export type Player = 1 | 2;
 
@@ -41,7 +43,25 @@ export type GameState = {
   lockouts: PlayerLockouts | null;
 };
 
-// Constants
+export type TurnState = {
+  gameState: GameState;
+  phase: "p1-action" | "p2-action";
+  p1PendingAction: Action | null;
+};
+
+export type SubmitActionResult = {
+  turnState: TurnState;
+  turnCompleted: boolean;
+};
+
+type ResolutionResult = {
+  newState: GameState;
+  lockout: boolean;
+};
+
+// ============================================================================
+// CONSTANTS
+// ============================================================================
 
 export const BOARD_SIZE = 5;
 
@@ -70,7 +90,9 @@ const DIRECTION_VECTORS: Record<Direction, Position> = {
   DR: { x: 1, y: 1 },
 };
 
-// Helpers
+// ============================================================================
+// HELPER FUNCTIONS
+// ============================================================================
 
 export function wrap(n: number): number {
   return ((n % BOARD_SIZE) + BOARD_SIZE) % BOARD_SIZE;
@@ -88,14 +110,17 @@ export function positionsEqual(a: Position, b: Position): boolean {
   return a.x === b.x && a.y === b.y;
 }
 
-export function createInitialState(): GameState {
-  return {
-    pawn: { ...INITIAL_PAWN },
-    tiles: INITIAL_TILES.map((t) => ({ ...t, position: { ...t.position } })),
-    scores: { 1: 0, 2: 0 },
-    winner: null,
-    lockouts: null,
-  };
+function areOppositeDirections(a: CardinalDirection, b: CardinalDirection): boolean {
+  return (
+    (a === "U" && b === "D") ||
+    (a === "D" && b === "U") ||
+    (a === "L" && b === "R") ||
+    (a === "R" && b === "L")
+  );
+}
+
+function addVectors(a: Position, b: Position): Position {
+  return { x: a.x + b.x, y: a.y + b.y };
 }
 
 function createEmptyLockouts(): PlayerLockouts {
@@ -126,7 +151,31 @@ function cloneLockouts(lockouts: PlayerLockouts): PlayerLockouts {
   };
 }
 
-// Dead cells
+// ============================================================================
+// INITIALIZATION
+// ============================================================================
+
+export function createInitialState(): GameState {
+  return {
+    pawn: { ...INITIAL_PAWN },
+    tiles: INITIAL_TILES.map((t) => ({ ...t, position: { ...t.position } })),
+    scores: { 1: 0, 2: 0 },
+    winner: null,
+    lockouts: null,
+  };
+}
+
+export function createInitialTurnState(gameState: GameState): TurnState {
+  return {
+    gameState,
+    phase: "p1-action",
+    p1PendingAction: null,
+  };
+}
+
+// ============================================================================
+// DEAD CELLS
+// ============================================================================
 
 export function getDeadCells(state: GameState): Position[] {
   return state.tiles.filter((t) => t.scored).map((t) => t.position);
@@ -136,14 +185,14 @@ export function isDeadCell(state: GameState, pos: Position): boolean {
   return getDeadCells(state).some((dead) => positionsEqual(dead, pos));
 }
 
-// Valid moves
+// ============================================================================
+// VALIDATION & AVAILABLE MOVES
+// ============================================================================
 
 export function getValidPawnDirections(state: GameState, player: Player): CardinalDirection[] {
   const deadCells = getDeadCells(state);
   return CARDINAL_DIRECTIONS.filter((dir) => {
-    // Check lockouts
     if (state.lockouts?.[player].pawn.includes(dir)) return false;
-    // Check if destination is a dead cell
     const dest = applyDirection(state.pawn, dir);
     if (deadCells.some((dead) => positionsEqual(dead, dest))) return false;
     return true;
@@ -155,9 +204,7 @@ export function getValidTileMoves(
   player: Player,
 ): { tileId: TileId; direction: Direction; destination: Position }[] {
   const playerTiles = state.tiles.filter((t) => t.player === player && !t.scored);
-
   const moves: { tileId: TileId; direction: Direction; destination: Position }[] = [];
-
   const deadCells = getDeadCells(state);
 
   for (const tile of playerTiles) {
@@ -165,9 +212,7 @@ export function getValidTileMoves(
     for (const dir of ALL_DIRECTIONS) {
       if (lockedDirections.includes(dir)) continue;
       const destination = applyDirection(tile.position, dir);
-      // Filter out dead cell destinations
       if (deadCells.some((dead) => positionsEqual(dead, destination))) continue;
-      // Filter out destinations occupied by own tiles
       const ownTileAtDest = playerTiles.some(
         (t) => t.id !== tile.id && positionsEqual(t.position, destination),
       );
@@ -179,25 +224,47 @@ export function getValidTileMoves(
   return moves;
 }
 
-// Resolution
+export function getAvailableActions(turnState: TurnState, player: Player): Action[] {
+  const actions: Action[] = [];
 
-function areOppositeDirections(a: CardinalDirection, b: CardinalDirection): boolean {
-  return (
-    (a === "U" && b === "D") ||
-    (a === "D" && b === "U") ||
-    (a === "L" && b === "R") ||
-    (a === "R" && b === "L")
-  );
+  const validPawnDirs = getValidPawnDirections(turnState.gameState, player);
+  for (const dir of validPawnDirs) {
+    actions.push({ type: "vote", direction: dir });
+  }
+
+  const validTileMoves = getValidTileMoves(turnState.gameState, player);
+  for (const move of validTileMoves) {
+    actions.push({
+      type: "moveTile",
+      tileId: move.tileId,
+      direction: move.direction,
+    });
+  }
+
+  return actions;
 }
 
-function addVectors(a: Position, b: Position): Position {
-  return { x: a.x + b.x, y: a.y + b.y };
+export function isValidAction(turnState: TurnState, player: Player, action: Action): boolean {
+  const availableActions = getAvailableActions(turnState, player);
+
+  return availableActions.some((a) => {
+    if (a.type !== action.type) return false;
+
+    if (a.type === "vote" && action.type === "vote") {
+      return a.direction === action.direction;
+    }
+
+    if (a.type === "moveTile" && action.type === "moveTile") {
+      return a.tileId === action.tileId && a.direction === action.direction;
+    }
+
+    return false;
+  });
 }
 
-type ResolutionResult = {
-  newState: GameState;
-  lockout: boolean;
-};
+// ============================================================================
+// CORE GAME RULES - RESOLUTION
+// ============================================================================
 
 export function resolve(state: GameState, p1Action: Action, p2Action: Action): ResolutionResult {
   const newState: GameState = {
@@ -222,7 +289,6 @@ export function resolve(state: GameState, p1Action: Action, p2Action: Action): R
         x: wrap(state.pawn.x + vec.x * 2),
         y: wrap(state.pawn.y + vec.y * 2),
       };
-      // Check if destination is a dead cell
       if (isDeadCell(state, dest)) {
         lockout = true;
         if (!newState.lockouts) newState.lockouts = createEmptyLockouts();
@@ -246,7 +312,6 @@ export function resolve(state: GameState, p1Action: Action, p2Action: Action): R
         x: wrap(state.pawn.x + sum.x),
         y: wrap(state.pawn.y + sum.y),
       };
-      // Check if destination is a dead cell
       if (isDeadCell(state, dest)) {
         lockout = true;
         if (!newState.lockouts) newState.lockouts = createEmptyLockouts();
@@ -274,7 +339,6 @@ export function resolve(state: GameState, p1Action: Action, p2Action: Action): R
       newState.lockouts[2].tiles[p2Action.tileId].push(p2Action.direction);
     } else {
       // Check blocking for each tile
-      // Tile is blocked if destination has opponent tile that didn't move
       const tile1Blocked = newState.tiles.some(
         (t) =>
           t.player === 2 &&
@@ -298,7 +362,6 @@ export function resolve(state: GameState, p1Action: Action, p2Action: Action): R
         tile2.position = dest2;
       }
 
-      // If both tiles were blocked and there's an active lockout session, continue it
       if (tile1Blocked && tile2Blocked && state.lockouts !== null) {
         lockout = true;
       }
@@ -307,14 +370,11 @@ export function resolve(state: GameState, p1Action: Action, p2Action: Action): R
 
   // Case C: One voted, one moved tile
   else if (p1Action.type === "vote" && p2Action.type === "moveTile") {
-    // Pawn moves 1 space in voted direction
     newState.pawn = applyDirection(state.pawn, p1Action.direction);
 
-    // Tile attempts to move
     const tile = newState.tiles.find((t) => t.player === 2 && t.id === p2Action.tileId)!;
     const dest = applyDirection(tile.position, p2Action.direction);
 
-    // Blocked if destination has opponent tile
     const blocked = newState.tiles.some(
       (t) => t.player === 1 && !t.scored && positionsEqual(t.position, dest),
     );
@@ -323,14 +383,11 @@ export function resolve(state: GameState, p1Action: Action, p2Action: Action): R
       tile.position = dest;
     }
   } else if (p1Action.type === "moveTile" && p2Action.type === "vote") {
-    // Pawn moves 1 space in voted direction
     newState.pawn = applyDirection(state.pawn, p2Action.direction);
 
-    // Tile attempts to move
     const tile = newState.tiles.find((t) => t.player === 1 && t.id === p1Action.tileId)!;
     const dest = applyDirection(tile.position, p1Action.direction);
 
-    // Blocked if destination has opponent tile
     const blocked = newState.tiles.some(
       (t) => t.player === 2 && !t.scored && positionsEqual(t.position, dest),
     );
@@ -349,16 +406,63 @@ export function resolve(state: GameState, p1Action: Action, p2Action: Action): R
       }
     }
 
-    // Check win condition
     if (newState.scores[1] === 3) {
       newState.winner = 1;
     } else if (newState.scores[2] === 3) {
       newState.winner = 2;
     }
 
-    // Clear lockouts on successful resolution
     newState.lockouts = null;
   }
 
   return { newState, lockout };
+}
+
+// ============================================================================
+// TURN MANAGEMENT
+// ============================================================================
+
+export function getCurrentPlayer(turnState: TurnState): Player {
+  return turnState.phase === "p1-action" ? 1 : 2;
+}
+
+export function submitAction(
+  turnState: TurnState,
+  player: Player,
+  action: Action,
+): SubmitActionResult {
+  const currentPlayer = getCurrentPlayer(turnState);
+  if (player !== currentPlayer) {
+    throw new Error(`Not ${player === 1 ? "player 1" : "player 2"}'s turn`);
+  }
+
+  if (!isValidAction(turnState, player, action)) {
+    throw new Error("Invalid action");
+  }
+
+  if (turnState.phase === "p1-action") {
+    return {
+      turnState: {
+        gameState: turnState.gameState,
+        phase: "p2-action",
+        p1PendingAction: action,
+      },
+      turnCompleted: false,
+    };
+  }
+
+  if (turnState.phase === "p2-action" && turnState.p1PendingAction) {
+    const { newState } = resolve(turnState.gameState, turnState.p1PendingAction, action);
+
+    return {
+      turnState: {
+        gameState: newState,
+        phase: "p1-action",
+        p1PendingAction: null,
+      },
+      turnCompleted: true,
+    };
+  }
+
+  throw new Error("Invalid turn state");
 }

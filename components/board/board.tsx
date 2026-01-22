@@ -9,8 +9,8 @@ import type {
   PlayerLockouts,
   Position,
   TileId,
-} from "~/lib/game";
-import { applyDirection, BOARD_SIZE, getDeadCells, positionsEqual } from "~/lib/game";
+} from "~/lib/engine";
+import { applyDirection, BOARD_SIZE, getDeadCells, positionsEqual } from "~/lib/engine";
 
 const LOCKOUT_POSITION_CLASSES: Record<Direction, string> = {
   U: "top-0 left-1/2 -translate-x-1/2",
@@ -70,21 +70,15 @@ const LOCKOUT_OFFSETS: Record<Direction, React.CSSProperties> = {
   DR: { bottom: "-0.5px", right: "-0.5px" },
 };
 
-type ValidMove = {
-  position: Position;
-  type: "pawn" | "tile";
-  tileId?: TileId;
-};
-
 type BoardProps = {
   state: GameState;
   currentPlayer: Player;
-  validMoves: ValidMove[];
+  availableActions: Action[];
   selectedPiece: "pawn" | TileId | null;
   pendingAction: Action | null;
   lockouts: PlayerLockouts | null;
   onPieceSelect: (piece: "pawn" | TileId) => void;
-  onMoveSelect: (position: Position) => void;
+  onActionSelect: (action: Action) => void;
 };
 
 type CellProps = {
@@ -93,6 +87,7 @@ type CellProps = {
   tile: GameState["tiles"][number] | undefined;
   isDeadCell: boolean;
   isValidDestination: boolean;
+  validAction: Action | null;
   isSelected: boolean;
   isPendingDestination: boolean;
   isPendingPawnMove: boolean;
@@ -235,12 +230,12 @@ function Cell({
 export function Board({
   state,
   currentPlayer,
-  validMoves,
+  availableActions,
   selectedPiece,
   pendingAction,
   lockouts,
   onPieceSelect,
-  onMoveSelect,
+  onActionSelect,
 }: BoardProps) {
   // Calculate pending destination position if there's a pending action
   const pendingDestination: Position | null = (() => {
@@ -261,17 +256,36 @@ export function Board({
   const isSelectingPawn = selectedPiece === "pawn";
   const deadCells = getDeadCells(state);
 
+  // Calculate valid positions from available actions
+  const validPositionsMap = new Map<string, Action>();
+  for (const action of availableActions) {
+    let position: Position;
+    if (action.type === "vote") {
+      position = applyDirection(state.pawn, action.direction);
+    } else {
+      const tile = state.tiles.find(
+        (t) => t.id === action.tileId && t.player === currentPlayer && !t.scored,
+      );
+      if (!tile) continue;
+      position = applyDirection(tile.position, action.direction);
+    }
+    const key = `${position.x},${position.y}`;
+    validPositionsMap.set(key, action);
+  }
+
   const cells: ReactNode[] = [];
 
   for (let y = 0; y < BOARD_SIZE; y++) {
     for (let x = 0; x < BOARD_SIZE; x++) {
       const pos: Position = { x, y };
+      const posKey = `${x},${y}`;
 
       const isPawn = positionsEqual(state.pawn, pos);
       const tile = state.tiles.find((t) => !t.scored && positionsEqual(t.position, pos));
       const isDeadCell = deadCells.some((dead) => positionsEqual(dead, pos));
 
-      const isValidDestination = validMoves.some((m) => positionsEqual(m.position, pos));
+      const validAction = validPositionsMap.get(posKey) || null;
+      const isValidDestination = validAction !== null;
 
       const canSelectPawn = isPawn && selectedPiece === null && !pendingAction;
       const canSelectTile =
@@ -293,8 +307,8 @@ export function Board({
         tile && lockouts ? lockouts[tile.player].tiles[tile.id] : [];
 
       const handleClick = () => {
-        if (isValidDestination) {
-          onMoveSelect(pos);
+        if (validAction) {
+          onActionSelect(validAction);
         } else if (canSelectPawn) {
           onPieceSelect("pawn");
         } else if (canSelectTile && tile) {
@@ -310,6 +324,7 @@ export function Board({
           tile={tile}
           isDeadCell={isDeadCell}
           isValidDestination={isValidDestination}
+          validAction={validAction}
           isSelected={isSelected}
           isPendingDestination={isPendingDestination}
           isPendingPawnMove={isPendingPawnMove}
