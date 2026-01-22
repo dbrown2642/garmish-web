@@ -124,7 +124,7 @@ export function Game() {
   if (gameState.winner) {
     return (
       <div className="m-5 flex flex-col items-center">
-        <h1 className="mb-5 text-2xl font-bold">Gridlock</h1>
+        <h1 className="mb-5 text-2xl font-bold">Garmish</h1>
         <h2 className="mb-5 text-xl font-bold">Winner: Player {gameState.winner}!</h2>
         <div className="mb-5">
           <div>P1 Score: {gameState.scores[1]}/3</div>
@@ -153,7 +153,7 @@ export function Game() {
 
   return (
     <div className="flex flex-col items-center p-5">
-      <h1 className="mb-5 text-2xl font-bold">Gridlock</h1>
+      <h1 className="mb-5 text-2xl font-bold">Garmish</h1>
 
       {!hasAnyValidMoves && (
         <div className="border-foreground mb-5 border bg-[#fdd] p-2.5">

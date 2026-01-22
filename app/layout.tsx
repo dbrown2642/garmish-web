@@ -2,7 +2,7 @@ import type { Metadata } from "next";
 import "./globals.css";
 
 export const metadata: Metadata = {
-  title: "Gridlock",
+  title: "Garmish",
   description: "A 2-player grid game",
 };
 

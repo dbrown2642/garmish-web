@@ -1,4 +1,4 @@
-# Gridlock Game - Technical Specification
+# Garmish - Technical Specification
 
 ## Board Setup
 
