@@ -14,19 +14,16 @@ import {
 import { clearTurnState, loadTurnState, saveTurnState } from "~/lib/persistence";
 
 export function Game() {
-  const [turnState, setTurnState] = useState<TurnState>(() =>
-    createInitialTurnState(createInitialState()),
-  );
+  const [turnState, setTurnState] = useState<TurnState>(() => {
+    // Only load from localStorage on client side
+    if (typeof window !== "undefined") {
+      const saved = loadTurnState();
+      if (saved) return saved;
+    }
+    return createInitialTurnState(createInitialState());
+  });
   const [selectedPiece, setSelectedPiece] = useState<"pawn" | TileId | null>(null);
   const [pendingAction, setPendingAction] = useState<Action | null>(null);
-
-  // Load from localStorage only on client side after mount
-  useEffect(() => {
-    const saved = loadTurnState();
-    if (saved) {
-      setTurnState(saved);
-    }
-  }, []);
 
   const currentPlayer: Player = getCurrentPlayer(turnState);
   const gameState = turnState.gameState;
