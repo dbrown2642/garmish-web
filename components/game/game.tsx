@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useMemo, useState, useSyncExternalStore } from "react";
 import { twJoin, twMerge } from "tailwind-merge";
 import { Board } from "~/components/board";
 import type { Action, Player, TileId, TurnState } from "~/lib/engine";
@@ -11,27 +11,29 @@ import {
   getCurrentPlayer,
   submitAction,
 } from "~/lib/engine";
-import { clearTurnState, loadTurnState, saveTurnState } from "~/lib/persistence";
+import {
+  getServerTurnStateSnapshot,
+  getTurnStateSnapshot,
+  saveTurnState,
+  subscribeTurnState,
+} from "~/lib/persistence";
 
 export function Game() {
-  const [turnState, setTurnState] = useState<TurnState>(() => {
-    // Only load from localStorage on client side
-    if (typeof window !== "undefined") {
-      const saved = loadTurnState();
-      if (saved) return saved;
-    }
-    return createInitialTurnState(createInitialState());
-  });
+  const turnStateJson = useSyncExternalStore(
+    subscribeTurnState,
+    getTurnStateSnapshot,
+    getServerTurnStateSnapshot,
+  );
+
+  const turnState: TurnState = useMemo(() => {
+    return turnStateJson ? JSON.parse(turnStateJson) : createInitialTurnState(createInitialState());
+  }, [turnStateJson]);
+
   const [selectedPiece, setSelectedPiece] = useState<"pawn" | TileId | null>(null);
   const [pendingAction, setPendingAction] = useState<Action | null>(null);
 
   const currentPlayer: Player = getCurrentPlayer(turnState);
   const gameState = turnState.gameState;
-
-  // Auto-save to localStorage whenever turn state changes
-  useEffect(() => {
-    saveTurnState(turnState);
-  }, [turnState]);
 
   const validActionsForSelectedPiece = useMemo((): Action[] => {
     if (!selectedPiece) return [];
@@ -67,7 +69,7 @@ export function Game() {
     if (!pendingAction) return;
 
     const result = submitAction(turnState, currentPlayer, pendingAction);
-    setTurnState(result.turnState);
+    saveTurnState(result.turnState);
     setPendingAction(null);
   }, [turnState, currentPlayer, pendingAction]);
 
@@ -89,8 +91,7 @@ export function Game() {
         <button
           onClick={() => {
             const newInitialState = createInitialState();
-            setTurnState(createInitialTurnState(newInitialState));
-            clearTurnState();
+            saveTurnState(createInitialTurnState(newInitialState));
             setPendingAction(null);
             setSelectedPiece(null);
           }}
