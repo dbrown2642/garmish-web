@@ -21,24 +21,6 @@ export function Rules() {
       {isOpen && (
         <div className="mt-4 flex flex-col items-center">
           <div className="mb-6 w-96 max-w-full space-y-4 text-sm">
-            <div className="overflow-hidden leading-2 whitespace-nowrap">
-              ********************************************************************************************************************************************************************************************************
-            </div>
-
-            <section>
-              <h2 className="mb-2 font-serif text-base font-bold uppercase">Note</h2>
-              <p>
-                Garmish is in <b>experimental preview</b>. Soon, gameplay will involve two players
-                simultaneously acting on separate devices. For testing purposes, players must
-                currently go one at a time on a single device. You can pass it back and forth. No
-                peaking!
-              </p>
-            </section>
-
-            <div className="overflow-hidden leading-2 whitespace-nowrap">
-              ********************************************************************************************************************************************************************************************************
-            </div>
-
             <section>
               <h2 className="mb-2 font-serif text-base font-bold uppercase">Goal</h2>
               <p>Be the first player to score all 3 of your tiles by landing the pawn on them.</p>
@@ -84,8 +66,7 @@ export function Rules() {
                       <strong>Same direction:</strong> Pawn moves 2 spaces that way
                     </li>
                     <li>
-                      <strong>Opposite directions:</strong> Conflict! Nothing moves (this is called
-                      a lockout)
+                      <strong>Opposite directions:</strong> Nothing moves (this is called a lockout)
                     </li>
                     <li>
                       <strong>Different directions:</strong> Pawn moves 1 space diagonally
@@ -97,7 +78,7 @@ export function Rules() {
                   <p className="font-medium">If both players moved tiles:</p>
                   <ul className="ml-4 space-y-1">
                     <li>
-                      <strong>Same destination:</strong> Conflict! Neither tile moves (lockout)
+                      <strong>Same destination:</strong> Lockout!
                     </li>
                     <li>
                       <strong>Different destinations:</strong> Both tiles move
@@ -127,11 +108,43 @@ export function Rules() {
             <section>
               <h2 className="mb-2 font-serif text-base font-bold uppercase">Lockouts</h2>
               <p>
-                When a conflict happens, the move you chose gets locked for you. You can&apos;t
-                choose your locked moves again until the turn successfully resolves. Lockouts stack
-                up if you keep conflicting!
+                When a resolution conflict happens, the move you chose gets locked for you. You
+                can&apos;t choose your locked moves again until the board successfully resolves.
+                Lockouts stack up if you keep conflicting!
               </p>
             </section>
+
+            <div className="overflow-hidden leading-2 whitespace-nowrap">
+              ********************************************************************************************************************************************************************************************************
+            </div>
+
+            <section>
+              <h2 className="mb-2 font-serif text-base font-bold uppercase">Appendix I</h2>
+              <p>
+                Garmish is in <b>experimental preview</b>. Soon, gameplay will involve two players
+                simultaneously acting on separate devices. For testing purposes, players must
+                currently go one at a time on a single device. You can pass it back and forth. No
+                peaking!
+              </p>
+            </section>
+
+            <div className="overflow-hidden leading-2 whitespace-nowrap">
+              ********************************************************************************************************************************************************************************************************
+            </div>
+
+            <section>
+              <h2 className="mb-2 font-serif text-base font-bold uppercase">Appendix II</h2>
+              <p>
+                Game mechanics are still in flux. While this is quite fun to play, it becomes less
+                so when each player only has one tile left. Once you play long enough and have a
+                sense of optimal moves, the end game leans too much towards stalemate. This will be
+                fixed, though I&apos;m not yet sure how. Have an idea? Let me know!
+              </p>
+            </section>
+
+            <div className="overflow-hidden leading-2 whitespace-nowrap">
+              ********************************************************************************************************************************************************************************************************
+            </div>
           </div>
         </div>
       )}
