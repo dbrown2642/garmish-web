@@ -52,17 +52,12 @@ Calculate vector sum of votes:
 #### Case B: Both players moved tiles
 
 - If tiles move to **same destination**: Neither moves, **lockout occurs**
-- If tiles move to **different destinations**:
-    - Check each tile's destination for opponent tiles
-    - If destination occupied by opponent tile that didn't move: **move blocked**, tile stays
-    - Otherwise: tile moves to destination
+- If tiles move to **different destinations**: Both tiles move to their destinations
 
 #### Case C: One voted, one moved tile
 
 - Pawn moves 1 space in voted direction
-- Tile attempts to move:
-    - If destination occupied by opponent tile: **move blocked**, tile stays
-    - Otherwise: tile moves to destination
+- Tile moves to its destination
 
 ### 3. Scoring Phase
 
@@ -76,10 +71,10 @@ After all movement resolves:
 
 When lockout occurs:
 
-- **Pawn vote lockout**: Add both conflicting directions to pawn lockout list
-- **Tile move lockout**: Add conflicting direction to each player's tile lockout list
-- Players must select again with locked directions disabled
-- Lockout directions **accumulate** until turn successfully resolves
+- **Pawn vote lockout**: Each player adds their chosen direction to their own personal pawn lockout list
+- **Tile move lockout**: Each player adds their chosen direction to their own personal tile lockout list for that tile
+- Players must select again with their locked directions disabled
+- Lockout directions **accumulate** for each player until turn successfully resolves
 - **Turn does not advance** - board state unchanged
 - All lockouts clear when turn successfully resolves
 
@@ -89,8 +84,7 @@ When lockout occurs:
 
 - Tiles cannot occupy same space (no stacking)
 - Moving into space occupied by own tile: **not a valid move**
-- Moving into space with opponent's stationary tile: move fails, tile stays in place
-- Moving into space opponent is vacating: move succeeds
+- Moving into space occupied by opponent tile: **not a valid move**
 
 ### Movement Wrapping
 
@@ -102,10 +96,10 @@ wrap(x) = ((x % 5) + 5) % 5
 
 ### Lockout Accumulation Example
 
-1. P1 votes L, P2 votes R → lockout, L and R now blocked
-2. P1 votes U, P2 votes D → lockout, U and D now added to blocked list
-3. All 4 directions blocked, must move tiles to resolve
-4. Turn resolves → all lockouts clear
+1. P1 votes L, P2 votes R → lockout, P1 locks L, P2 locks R
+2. P1 votes U, P2 votes D → lockout, P1 locks U (now locked: L, U), P2 locks D (now locked: R, D)
+3. P1 can still vote D or R; P2 can still vote L or U
+4. Turn resolves → all lockouts clear for both players
 
 ## Action Space
 

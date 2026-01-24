@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { twMerge } from "tailwind-merge";
+import { twJoin, twMerge } from "tailwind-merge";
 import { Board } from "~/components/board";
 import type { Action, Player, TileId, TurnState } from "~/lib/engine";
 import {
@@ -14,12 +14,19 @@ import {
 import { clearTurnState, loadTurnState, saveTurnState } from "~/lib/persistence";
 
 export function Game() {
-  const [turnState, setTurnState] = useState<TurnState>(() => {
-    const saved = loadTurnState();
-    return saved || createInitialTurnState(createInitialState());
-  });
+  const [turnState, setTurnState] = useState<TurnState>(() =>
+    createInitialTurnState(createInitialState()),
+  );
   const [selectedPiece, setSelectedPiece] = useState<"pawn" | TileId | null>(null);
   const [pendingAction, setPendingAction] = useState<Action | null>(null);
+
+  // Load from localStorage only on client side after mount
+  useEffect(() => {
+    const saved = loadTurnState();
+    if (saved) {
+      setTurnState(saved);
+    }
+  }, []);
 
   const currentPlayer: Player = getCurrentPlayer(turnState);
   const gameState = turnState.gameState;
@@ -103,8 +110,8 @@ export function Game() {
   const hasAnyValidMoves = availableActions.length > 0;
 
   return (
-    <div className="flex flex-col items-center p-5">
-      <h1 className="mb-5 text-2xl font-bold">Garmish</h1>
+    <div className="flex flex-col items-center p-4">
+      <h1 className="mb-4 font-serif text-2xl font-medium uppercase">Garmish</h1>
 
       {!hasAnyValidMoves && (
         <div className="border-foreground mb-5 border bg-[#fdd] p-2.5">
@@ -112,12 +119,7 @@ export function Game() {
         </div>
       )}
 
-      <div className="mb-5 flex gap-6">
-        <div>P1: {gameState.scores[1]}/3</div>
-        <div>P2: {gameState.scores[2]}/3</div>
-      </div>
-
-      <div className="mb-5 w-96 max-w-full">
+      <div className="mb-6 w-96 max-w-full">
         <Board
           state={gameState}
           currentPlayer={currentPlayer}
@@ -130,47 +132,50 @@ export function Game() {
         />
       </div>
 
-      <div className="flex flex-col items-center">
-        <h3 className="mb-2.5 font-bold">
-          Player {currentPlayer} {currentPlayer === 1 ? "(Green)" : "(Blue)"}
-        </h3>
-        <div className="mb-2.5">
-          {pendingAction ? (
-            <div>
-              Selected: {pendingAction.type === "vote" ? "Pawn" : `Tile ${pendingAction.tileId}`} →{" "}
-              {pendingAction.direction}
-            </div>
-          ) : selectedPiece ? (
-            <div>Selected: {selectedPiece === "pawn" ? "Pawn" : `Tile ${selectedPiece}`}</div>
-          ) : (
-            <div>Select a piece to move</div>
+      <div className="flex flex-col items-center text-sm uppercase">
+        {!pendingAction && !selectedPiece && (
+          <div>
+            <span
+              className={twJoin(
+                "text-background px-1 py-0.5",
+                currentPlayer === 1 ? "bg-board-player1-tile" : "bg-board-player2-tile",
+              )}
+            >
+              Player {currentPlayer}
+            </span>{" "}
+            It&apos;s your move
+          </div>
+        )}
+
+        <div className="flex flex-col gap-2">
+          {(pendingAction || selectedPiece) && (
+            <button
+              onClick={handleClear}
+              disabled={!pendingAction && !selectedPiece}
+              className={twMerge(
+                "border-foreground bg-background hover:text-background cursor-pointer px-2 py-0.5 text-lg",
+                currentPlayer === 1
+                  ? "text-board-player1-tile hover:bg-board-player1-pending"
+                  : "text-board-player2-tile hover:bg-board-player2-pending",
+              )}
+            >
+              RESET
+            </button>
           )}
-        </div>
-        <div className="flex gap-2">
-          <button
-            onClick={handleClear}
-            disabled={!pendingAction && !selectedPiece}
-            className={twMerge(
-              "border-foreground bg-background border px-5 py-2",
-              pendingAction || selectedPiece
-                ? "hover:bg-foreground hover:text-background cursor-pointer"
-                : "cursor-not-allowed opacity-30",
-            )}
-          >
-            CLEAR
-          </button>
-          <button
-            onClick={handleConfirm}
-            disabled={!pendingAction}
-            className={twMerge(
-              "border-foreground bg-foreground text-background border px-5 py-2",
-              pendingAction
-                ? "hover:text-foreground hover:bg-background cursor-pointer"
-                : "cursor-not-allowed opacity-30",
-            )}
-          >
-            CONFIRM
-          </button>
+          {pendingAction && (
+            <button
+              onClick={handleConfirm}
+              disabled={!pendingAction}
+              className={twMerge(
+                "text-background cursor-pointer px-2 py-0.5 text-2xl",
+                currentPlayer === 1
+                  ? "bg-board-player1-tile hover:bg-board-player1-pending border-board-player1-tile"
+                  : "bg-board-player2-tile hover:bg-board-player2-pending border-board-player2-tile",
+              )}
+            >
+              CONFIRM
+            </button>
+          )}
         </div>
       </div>
     </div>

@@ -204,6 +204,7 @@ export function getValidTileMoves(
   player: Player,
 ): { tileId: TileId; direction: Direction; destination: Position }[] {
   const playerTiles = state.tiles.filter((t) => t.player === player && !t.scored);
+  const opponentTiles = state.tiles.filter((t) => t.player !== player && !t.scored);
   const moves: { tileId: TileId; direction: Direction; destination: Position }[] = [];
   const deadCells = getDeadCells(state);
 
@@ -217,6 +218,8 @@ export function getValidTileMoves(
         (t) => t.id !== tile.id && positionsEqual(t.position, destination),
       );
       if (ownTileAtDest) continue;
+      const opponentTileAtDest = opponentTiles.some((t) => positionsEqual(t.position, destination));
+      if (opponentTileAtDest) continue;
       moves.push({ tileId: tile.id, direction: dir, destination });
     }
   }

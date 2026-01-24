@@ -1,35 +1,124 @@
 @import "tailwindcss";
 
+@font-face {
+  font-family: "New Computer Modern";
+  src: url("/font/NewCM10-Regular.woff") format("woff");
+  font-weight: 400;
+  font-style: normal;
+}
+
+@font-face {
+  font-family: "New Computer Modern";
+  src: url("/font/NewCM10-Italic.woff") format("woff");
+  font-weight: 400;
+  font-style: italic;
+}
+
+@font-face {
+  font-family: "New Computer Modern";
+  src: url("/font/NewCM10-Book.woff") format("woff");
+  font-weight: 500;
+  font-style: normal;
+}
+
+@font-face {
+  font-family: "New Computer Modern";
+  src: url("/font/NewCM10-BookItalic.woff") format("woff");
+  font-weight: 500;
+  font-style: italic;
+}
+
+@font-face {
+  font-family: "New Computer Modern";
+  src: url("/font/NewCM10-Bold.woff") format("woff");
+  font-weight: 700;
+  font-style: normal;
+}
+
+@font-face {
+  font-family: "New Computer Modern";
+  src: url("/font/NewCM10-BoldItalic.woff") format("woff");
+  font-weight: 700;
+  font-style: italic;
+}
+
+@font-face {
+  font-family: "Berkeley Mono";
+  src: url("/font/BerkeleyMono-Regular.otf") format("opentype");
+  font-weight: 400;
+  font-style: normal;
+}
+
+@font-face {
+  font-family: "Berkeley Mono";
+  src: url("/font/BerkeleyMono-Oblique.otf") format("opentype");
+  font-weight: 400;
+  font-style: italic;
+}
+
+@font-face {
+  font-family: "Berkeley Mono";
+  src: url("/font/BerkeleyMono-Bold.otf") format("opentype");
+  font-weight: 700;
+  font-style: normal;
+}
+
+@font-face {
+  font-family: "Berkeley Mono";
+  src: url("/font/BerkeleyMono-Bold-Oblique.otf") format("opentype");
+  font-weight: 700;
+  font-style: italic;
+}
+
 :root {
-  --background: #ffffff;
+  --background: #fdf4d8;
   --foreground: #171717;
 
   /* Game board colors */
-  --board-cell: #ffffff;
-  --board-cell-hover: #ffff99;
-  /*--board-cell-hover: #eeeeee;*/
-  --board-valid-move: #ffff99;
-  --board-pending: #fcd483;
-  --board-player1-tile: #99ff99;
-  --board-player2-tile: #9999ff;
-  --board-lockout: #ed5c5c;
+  --board-cell: #dbc58e;
+  --board-player1-tile: #cd2f21;
+  --board-player2-tile: #5124d7;
+  --board-lockout: #fdf4d8;
+  /*--board-lockout: #ed5c5c;*/
   --board-dead-cell: #171717;
+
+  /* Player 1 interaction colors */
+  --board-player1-cell-hover: #860f04;
+  --board-player1-valid-move: #e4a39e;
+  /*--board-player1-valid-move: #e5958e;*/
+  --board-player1-pending: #860f04;
+
+  /* Player 2 interaction colors */
+  --board-player2-cell-hover: #2c0e83;
+  --board-player2-valid-move: #baa9eb;
+  --board-player2-pending: #2c0e83;
 }
 
 @theme {
+  --font-serif: "New Computer Modern", ui-serif, Georgia, Cambria, "Times New Roman", Times, serif;
+  --font-mono:
+    "Berkeley Mono", ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono",
+    "Courier New", monospace;
+
   --color-background: var(--background);
   --color-foreground: var(--foreground);
-  --font-sans: var(--font-geist-sans);
 
   /* Game board colors */
   --color-board-cell: var(--board-cell);
-  --color-board-cell-hover: var(--board-cell-hover);
-  --color-board-valid-move: var(--board-valid-move);
-  --color-board-pending: var(--board-pending);
   --color-board-player1-tile: var(--board-player1-tile);
   --color-board-player2-tile: var(--board-player2-tile);
   --color-board-lockout: var(--board-lockout);
   --color-board-dead-cell: var(--board-dead-cell);
+
+  /* Player 1 interaction colors */
+  --color-board-player1-cell-hover: var(--board-player1-cell-hover);
+  --color-board-player1-valid-move: var(--board-player1-valid-move);
+  --color-board-player1-pending: var(--board-player1-pending);
+
+  /* Player 2 interaction colors */
+  --color-board-player2-cell-hover: var(--board-player2-cell-hover);
+  --color-board-player2-valid-move: var(--board-player2-valid-move);
+  --color-board-player2-pending: var(--board-player2-pending);
 }
 
 /*@media (prefers-color-scheme: dark) {

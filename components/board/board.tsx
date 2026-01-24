@@ -97,6 +97,7 @@ type CellProps = {
   pawnLockoutsP1: CardinalDirection[];
   pawnLockoutsP2: CardinalDirection[];
   tileLockouts: Direction[];
+  currentPlayer: Player;
   onClick: () => void;
 };
 
@@ -114,6 +115,7 @@ function Cell({
   pawnLockoutsP1,
   pawnLockoutsP2,
   tileLockouts,
+  currentPlayer,
   onClick,
 }: CellProps) {
   const isClickable = isValidDestination || canSelectPawn || canSelectTile;
@@ -121,21 +123,35 @@ function Cell({
 
   const getBgColor = (): string => {
     if (isDeadCell) return "bg-board-dead-cell";
-    // Pending tile move destination gets orange background
-    if (isPendingDestination && !isPendingPawnMove) return "bg-board-pending";
-    if (isSelected) return "bg-board-pending";
-    if (isValidDestination) return "bg-board-valid-move";
+    // Pending tile move destination gets player-specific background
+    if (isPendingDestination && !isPendingPawnMove) {
+      return currentPlayer === 1 ? "bg-board-player1-pending" : "bg-board-player2-pending";
+    }
+    if (isSelected) {
+      return currentPlayer === 1 ? "bg-board-player1-pending" : "bg-board-player2-pending";
+    }
+    if (isValidDestination) {
+      return currentPlayer === 1 ? "bg-board-player1-valid-move" : "bg-board-player2-valid-move";
+    }
     if (tile) {
       return tile.player === 1 ? "bg-board-player1-tile" : "bg-board-player2-tile";
     }
-    return "bg-background";
+    return "bg-board-cell";
   };
 
   const getHoverColor = (): string | undefined => {
-    // No hover change for pawn destinations - we show orange pawn instead
+    // No hover change for pawn destinations - we show player-colored pawn instead
     if (isValidDestination && showPawnHover) return undefined;
-    if (isValidDestination) return "hover:bg-board-pending";
-    if (canSelectPawn || canSelectTile) return "hover:bg-board-cell-hover";
+    if (isValidDestination) {
+      return currentPlayer === 1
+        ? "hover:bg-board-player1-pending"
+        : "hover:bg-board-player2-pending";
+    }
+    if (canSelectPawn || canSelectTile) {
+      return currentPlayer === 1
+        ? "hover:bg-board-player1-cell-hover"
+        : "hover:bg-board-player2-cell-hover";
+    }
     return undefined;
   };
 
@@ -143,7 +159,7 @@ function Cell({
     <div
       onClick={onClick}
       className={twMerge(
-        "group border-foreground relative flex aspect-square cursor-default items-center justify-center border-r border-b",
+        "group border-background relative flex aspect-square cursor-default items-center justify-center border-r-4 border-b-4",
         getBgColor(),
         isClickable && "cursor-pointer",
         getHoverColor(),
@@ -151,19 +167,35 @@ function Cell({
     >
       {/* Actual pawn */}
       {isPawn && (
-        <div className="bg-background flex size-7 items-center justify-center rounded-full border">
-          <div className="bg-foreground size-5 rounded-full"></div>
+        <div className="bg-background flex size-9 items-center justify-center rounded-full">
+          <div className="bg-foreground size-6 rounded-full"></div>
         </div>
       )}
 
-      {/* Pending pawn destination - show orange pawn */}
+      {/* Pending pawn destination - show player-colored pawn */}
       {isPendingDestination && isPendingPawnMove && !isPawn && (
-        <div className="bg-board-pending size-7 rounded-full border" />
+        <div className="bg-background flex size-9 items-center justify-center rounded-full">
+          <div
+            className={
+              currentPlayer === 1
+                ? "bg-board-player1-pending size-6 rounded-full"
+                : "bg-board-player2-pending size-6 rounded-full"
+            }
+          />
+        </div>
       )}
 
       {/* Hover preview pawn for valid pawn destinations */}
       {showPawnHover && !isPendingDestination && (
-        <div className="bg-board-pending hidden size-7 rounded-full border group-hover:block" />
+        <div className="bg-background hidden size-9 items-center justify-center rounded-full group-hover:flex">
+          <div
+            className={
+              currentPlayer === 1
+                ? "bg-board-player1-pending size-6 rounded-full"
+                : "bg-board-player2-pending size-6 rounded-full"
+            }
+          />
+        </div>
       )}
 
       {tile && <div className="absolute text-xs leading-none font-bold" />}
@@ -190,14 +222,10 @@ function Cell({
                   LOCKOUT_SIZE_CLASSES[dir],
                   LOCKOUT_POSITION_CLASSES[dir],
                 )}
-                style={LOCKOUT_OFFSETS[dir]}
+                // style={LOCKOUT_OFFSETS[dir]}
                 viewBox={LOCKOUT_VIEWBOX[dir]}
               >
-                <polygon
-                  points={LOCKOUT_TRIANGLES[dir]}
-                  className={twMerge(fillClass, "stroke-foreground")}
-                  strokeWidth="1"
-                />
+                <polygon points={LOCKOUT_TRIANGLES[dir]} className={fillClass} />
               </svg>
             );
           });
@@ -213,14 +241,10 @@ function Cell({
               LOCKOUT_SIZE_CLASSES[dir],
               LOCKOUT_POSITION_CLASSES[dir],
             )}
-            style={LOCKOUT_OFFSETS[dir]}
+            // style={LOCKOUT_OFFSETS[dir]}
             viewBox={LOCKOUT_VIEWBOX[dir]}
           >
-            <polygon
-              points={LOCKOUT_TRIANGLES[dir]}
-              className="fill-board-lockout stroke-foreground"
-              strokeWidth="1"
-            />
+            <polygon points={LOCKOUT_TRIANGLES[dir]} className="fill-board-lockout" />
           </svg>
         ))}
     </div>
@@ -334,6 +358,7 @@ export function Board({
           pawnLockoutsP1={pawnLockoutsP1}
           pawnLockoutsP2={pawnLockoutsP2}
           tileLockouts={tileLockouts}
+          currentPlayer={currentPlayer}
           onClick={handleClick}
         />,
       );
@@ -365,7 +390,7 @@ export function Board({
 
         {/* Grid */}
         <div
-          className="border-foreground grid border-t border-l"
+          className="border-background grid border-t-4 border-l-4"
           style={{ gridTemplateColumns: `repeat(${BOARD_SIZE}, 1fr)` }}
         >
           {cells}
