@@ -82,7 +82,7 @@ export function Game() {
   // Winner screen
   if (gameState.winner) {
     return (
-      <div className="m-5 flex flex-col items-center">
+      <div className="flex flex-col items-center">
         <h1 className="mb-5 text-2xl font-bold">Garmish</h1>
         <h2 className="mb-5 text-xl font-bold">Winner: Player {gameState.winner}!</h2>
         <div className="mb-5">
@@ -110,7 +110,7 @@ export function Game() {
   const hasAnyValidMoves = availableActions.length > 0;
 
   return (
-    <div className="flex flex-col items-center p-4">
+    <div className="flex flex-col items-center">
       <h1 className="mb-4 font-serif text-2xl font-medium uppercase">Garmish</h1>
 
       {!hasAnyValidMoves && (
