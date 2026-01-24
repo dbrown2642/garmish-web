@@ -383,7 +383,7 @@ export function Board({
         <div className="mb-1 flex">
           {Array.from({ length: BOARD_SIZE }).map((_, x) => (
             <div key={`x-${x}`} className="flex h-5 flex-1 items-center justify-center text-xs">
-              {x}
+              {String.fromCharCode(65 + x)}
             </div>
           ))}
         </div>
