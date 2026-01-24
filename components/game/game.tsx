@@ -129,7 +129,7 @@ export function Game() {
         />
       </div>
 
-      <div className="flex flex-col items-center text-sm uppercase">
+      <div className="flex min-h-20 flex-col items-center text-sm uppercase">
         {!pendingAction && !selectedPiece && (
           <div>
             <span
