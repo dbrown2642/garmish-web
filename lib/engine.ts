@@ -43,6 +43,11 @@ export type GameState = {
   lockouts: PlayerLockouts | null;
 };
 
+/**
+ * TODO: Tech debt - Remove after localStorage migration to Convex is complete.
+ * TurnState is only needed for localStorage-based sequential turn flow (P1 submits, then P2).
+ * Convex uses simultaneous submission and doesn't need phase tracking or pending actions.
+ */
 export type TurnState = {
   gameState: GameState;
   phase: "p1-action" | "p2-action";
@@ -165,6 +170,10 @@ export function createInitialState(): GameState {
   };
 }
 
+/**
+ * TODO: Tech debt - Remove after localStorage migration.
+ * Only needed for localStorage sequential turn management.
+ */
 export function createInitialTurnState(gameState: GameState): TurnState {
   return {
     gameState,
@@ -457,6 +466,9 @@ export function resolve(state: GameState, p1Action: Action, p2Action: Action): R
 // ============================================================================
 // TURN MANAGEMENT
 // ============================================================================
+// TODO: Tech debt - Remove this entire section after localStorage migration.
+// These functions (getCurrentPlayer, submitAction) are only needed for
+// localStorage sequential turn flow. Convex handles turn management in mutations.
 
 export function getCurrentPlayer(turnState: TurnState): Player {
   return turnState.phase === "p1-action" ? 1 : 2;
