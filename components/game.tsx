@@ -19,16 +19,20 @@ import {
 import { Board } from "./board";
 import { NewGameButton } from "./new-game";
 
-export function Game() {
+type GameProps = {
+  gameId: string;
+};
+
+export function Game({ gameId }: GameProps) {
   // client state
   const [selectedPiece, setSelectedPiece] = useState<"pawn" | TileId | null>(null);
   const [pendingAction, setPendingAction] = useState<Action | null>(null);
 
   // localstorage state TODO: convex refactor
   const turnStateJson = useSyncExternalStore(
-    subscribeTurnState,
-    getTurnStateSnapshot,
-    getServerTurnStateSnapshot,
+    (callback) => subscribeTurnState(gameId, callback),
+    () => getTurnStateSnapshot(gameId),
+    () => getServerTurnStateSnapshot(gameId),
   );
 
   const turnState: TurnState = useMemo(() => {
@@ -69,7 +73,7 @@ export function Game() {
     if (!pendingAction) return;
 
     const result = submitAction(turnState, currentPlayer, pendingAction);
-    saveTurnState(result.turnState);
+    saveTurnState(gameId, result.turnState);
     setPendingAction(null);
   };
 
