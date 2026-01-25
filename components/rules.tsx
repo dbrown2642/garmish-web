@@ -20,7 +20,7 @@ export function Rules() {
 
       {isOpen && (
         <div className="mt-4 flex flex-col items-center">
-          <div className="mb-6 w-96 max-w-full space-y-4 text-sm">
+          <div className="mb-6 w-md max-w-full space-y-4 text-sm">
             <section>
               <h2 className="mb-2 font-serif text-base font-bold uppercase">Goal</h2>
               <p>Be the first player to score all 3 of your tiles by landing the pawn on them.</p>

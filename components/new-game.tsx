@@ -3,14 +3,9 @@
 import { clearTurnState } from "~/lib/persistence";
 
 export function NewGameButton() {
-  const handleReset = () => {
-    clearTurnState();
-    window.location.reload();
-  };
-
   return (
     <button
-      onClick={handleReset}
+      onClick={() => clearTurnState()}
       className="hover:bg-foreground hover:text-background cursor-pointer py-0.5 text-sm uppercase"
     >
       New Game

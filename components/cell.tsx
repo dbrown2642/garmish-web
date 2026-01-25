@@ -1,4 +1,3 @@
-import type { ReactNode } from "react";
 import { twMerge } from "tailwind-merge";
 import type {
   Action,
@@ -6,11 +5,8 @@ import type {
   Direction,
   GameState,
   Player,
-  PlayerLockouts,
   Position,
-  TileId,
 } from "~/lib/engine";
-import { applyDirection, BOARD_SIZE, getDeadCells, positionsEqual } from "~/lib/engine";
 
 const LOCKOUT_POSITION_CLASSES: Record<Direction, string> = {
   U: "top-0 left-1/2 -translate-x-1/2",
@@ -70,53 +66,52 @@ const LOCKOUT_OFFSETS: Record<Direction, React.CSSProperties> = {
   DR: { bottom: "-0.5px", right: "-0.5px" },
 };
 
-type BoardProps = {
-  state: GameState;
-  currentPlayer: Player;
-  availableActions: Action[];
-  selectedPiece: "pawn" | TileId | null;
-  pendingAction: Action | null;
-  lockouts: PlayerLockouts | null;
-  onPieceSelect: (piece: "pawn" | TileId) => void;
-  onActionSelect: (action: Action) => void;
-};
-
-type CellProps = {
-  position: Position;
+type CellPiece = {
   isPawn: boolean;
   tile: GameState["tiles"][number] | undefined;
+};
+
+type CellState = {
   isDeadCell: boolean;
-  isValidDestination: boolean;
-  validAction: Action | null;
   isSelected: boolean;
   isPendingDestination: boolean;
-  isPendingPawnMove: boolean;
-  isSelectingPawn: boolean;
+};
+
+type CellInteraction = {
+  isValidDestination: boolean;
+  validAction: Action | null;
   canSelectPawn: boolean;
   canSelectTile: boolean;
-  pawnLockoutsP1: CardinalDirection[];
-  pawnLockoutsP2: CardinalDirection[];
-  tileLockouts: Direction[];
-  currentPlayer: Player;
   onClick: () => void;
 };
 
-function Cell({
-  isPawn,
-  tile,
-  isDeadCell,
-  isValidDestination,
-  isSelected,
-  isPendingDestination,
-  isPendingPawnMove,
-  isSelectingPawn,
-  canSelectPawn,
-  canSelectTile,
-  pawnLockoutsP1,
-  pawnLockoutsP2,
-  tileLockouts,
-  currentPlayer,
-  onClick,
+type CellLockouts = {
+  pawnLockoutsP1: CardinalDirection[];
+  pawnLockoutsP2: CardinalDirection[];
+  tileLockouts: Direction[];
+};
+
+type CellContext = {
+  isPendingPawnMove: boolean;
+  isSelectingPawn: boolean;
+  currentPlayer: Player;
+};
+
+export type CellProps = {
+  position: Position;
+  piece: CellPiece;
+  state: CellState;
+  interaction: CellInteraction;
+  lockouts: CellLockouts;
+  context: CellContext;
+};
+
+export function Cell({
+  piece: { isPawn, tile },
+  state: { isDeadCell, isSelected, isPendingDestination },
+  interaction: { isValidDestination, canSelectPawn, canSelectTile, onClick },
+  lockouts: { pawnLockoutsP1, pawnLockoutsP2, tileLockouts },
+  context: { isPendingPawnMove, isSelectingPawn, currentPlayer },
 }: CellProps) {
   const isClickable = isValidDestination || canSelectPawn || canSelectTile;
   const showPawnHover = isValidDestination && isSelectingPawn && !isPawn;
@@ -247,156 +242,6 @@ function Cell({
             <polygon points={LOCKOUT_TRIANGLES[dir]} className="fill-board-lockout" />
           </svg>
         ))}
-    </div>
-  );
-}
-
-export function Board({
-  state,
-  currentPlayer,
-  availableActions,
-  selectedPiece,
-  pendingAction,
-  lockouts,
-  onPieceSelect,
-  onActionSelect,
-}: BoardProps) {
-  // Calculate pending destination position if there's a pending action
-  const pendingDestination: Position | null = (() => {
-    if (!pendingAction) return null;
-
-    if (pendingAction.type === "vote") {
-      return applyDirection(state.pawn, pendingAction.direction);
-    }
-
-    const tile = state.tiles.find(
-      (t) => t.id === pendingAction.tileId && t.player === currentPlayer && !t.scored,
-    );
-    if (!tile) return null;
-    return applyDirection(tile.position, pendingAction.direction);
-  })();
-
-  const isPendingPawnMove = pendingAction?.type === "vote";
-  const isSelectingPawn = selectedPiece === "pawn";
-  const deadCells = getDeadCells(state);
-
-  // Calculate valid positions from available actions
-  const validPositionsMap = new Map<string, Action>();
-  for (const action of availableActions) {
-    let position: Position;
-    if (action.type === "vote") {
-      position = applyDirection(state.pawn, action.direction);
-    } else {
-      const tile = state.tiles.find(
-        (t) => t.id === action.tileId && t.player === currentPlayer && !t.scored,
-      );
-      if (!tile) continue;
-      position = applyDirection(tile.position, action.direction);
-    }
-    const key = `${position.x},${position.y}`;
-    validPositionsMap.set(key, action);
-  }
-
-  const cells: ReactNode[] = [];
-
-  for (let y = 0; y < BOARD_SIZE; y++) {
-    for (let x = 0; x < BOARD_SIZE; x++) {
-      const pos: Position = { x, y };
-      const posKey = `${x},${y}`;
-
-      const isPawn = positionsEqual(state.pawn, pos);
-      const tile = state.tiles.find((t) => !t.scored && positionsEqual(t.position, pos));
-      const isDeadCell = deadCells.some((dead) => positionsEqual(dead, pos));
-
-      const validAction = validPositionsMap.get(posKey) || null;
-      const isValidDestination = validAction !== null;
-
-      const canSelectPawn = isPawn && selectedPiece === null && !pendingAction;
-      const canSelectTile =
-        !!tile && tile.player === currentPlayer && selectedPiece === null && !pendingAction;
-
-      const isSelected =
-        (selectedPiece === "pawn" && isPawn) ||
-        (!!tile && selectedPiece === tile.id && tile.player === currentPlayer);
-
-      const isPendingDestination = pendingDestination
-        ? positionsEqual(pendingDestination, pos)
-        : false;
-
-      // Collect lockouts for this cell
-      const pawnLockoutsP1: CardinalDirection[] = isPawn && lockouts ? lockouts[1].pawn : [];
-      const pawnLockoutsP2: CardinalDirection[] = isPawn && lockouts ? lockouts[2].pawn : [];
-
-      const tileLockouts: Direction[] =
-        tile && lockouts ? lockouts[tile.player].tiles[tile.id] : [];
-
-      const handleClick = () => {
-        if (validAction) {
-          onActionSelect(validAction);
-        } else if (canSelectPawn) {
-          onPieceSelect("pawn");
-        } else if (canSelectTile && tile) {
-          onPieceSelect(tile.id);
-        }
-      };
-
-      cells.push(
-        <Cell
-          key={`${x}-${y}`}
-          position={pos}
-          isPawn={isPawn}
-          tile={tile}
-          isDeadCell={isDeadCell}
-          isValidDestination={isValidDestination}
-          validAction={validAction}
-          isSelected={isSelected}
-          isPendingDestination={isPendingDestination}
-          isPendingPawnMove={isPendingPawnMove}
-          isSelectingPawn={isSelectingPawn}
-          canSelectPawn={canSelectPawn}
-          canSelectTile={canSelectTile}
-          pawnLockoutsP1={pawnLockoutsP1}
-          pawnLockoutsP2={pawnLockoutsP2}
-          tileLockouts={tileLockouts}
-          currentPlayer={currentPlayer}
-          onClick={handleClick}
-        />,
-      );
-    }
-  }
-
-  return (
-    <div className="flex w-full">
-      {/* Y-axis labels */}
-      <div className="mr-1 flex w-5 flex-col">
-        <div className="h-5" />
-        {Array.from({ length: BOARD_SIZE }).map((_, y) => (
-          <div key={`y-${y}`} className="flex flex-1 items-center justify-center text-xs">
-            {y}
-          </div>
-        ))}
-      </div>
-
-      {/* Board with X-axis labels */}
-      <div className="flex-1">
-        {/* X-axis labels */}
-        <div className="mb-1 flex">
-          {Array.from({ length: BOARD_SIZE }).map((_, x) => (
-            <div key={`x-${x}`} className="flex h-5 flex-1 items-center justify-center text-xs">
-              {String.fromCharCode(65 + x)}
-            </div>
-          ))}
-        </div>
-
-        {/* Grid */}
-        <div
-          className="border-background grid border-t-4 border-l-4"
-          style={{ gridTemplateColumns: `repeat(${BOARD_SIZE}, 1fr)` }}
-        >
-          {cells}
-        </div>
-      </div>
-      <div className="w-6" />
     </div>
   );
 }

@@ -1,9 +1,8 @@
 "use client";
 
-import { useCallback, useMemo, useState, useSyncExternalStore } from "react";
+import { useMemo, useState, useSyncExternalStore } from "react";
 import { twJoin, twMerge } from "tailwind-merge";
-import { Board } from "~/components/board";
-import type { Action, Player, TileId, TurnState } from "~/lib/engine";
+import type { Action, TileId, TurnState } from "~/lib/engine";
 import {
   createInitialState,
   createInitialTurnState,
@@ -17,8 +16,15 @@ import {
   saveTurnState,
   subscribeTurnState,
 } from "~/lib/persistence";
+import { Board } from "./board";
+import { NewGameButton } from "./new-game";
 
 export function Game() {
+  // client state
+  const [selectedPiece, setSelectedPiece] = useState<"pawn" | TileId | null>(null);
+  const [pendingAction, setPendingAction] = useState<Action | null>(null);
+
+  // localstorage state TODO: convex refactor
   const turnStateJson = useSyncExternalStore(
     subscribeTurnState,
     getTurnStateSnapshot,
@@ -29,13 +35,10 @@ export function Game() {
     return turnStateJson ? JSON.parse(turnStateJson) : createInitialTurnState(createInitialState());
   }, [turnStateJson]);
 
-  const [selectedPiece, setSelectedPiece] = useState<"pawn" | TileId | null>(null);
-  const [pendingAction, setPendingAction] = useState<Action | null>(null);
-
-  const currentPlayer: Player = getCurrentPlayer(turnState);
+  const currentPlayer = getCurrentPlayer(turnState);
   const gameState = turnState.gameState;
 
-  const validActionsForSelectedPiece = useMemo((): Action[] => {
+  const validActionsForSelectedPiece: Action[] = (() => {
     if (!selectedPiece) return [];
 
     const availableActions = getAvailableActions(turnState, currentPlayer);
@@ -50,74 +53,46 @@ export function Game() {
       (a): a is Extract<Action, { type: "moveTile" }> =>
         a.type === "moveTile" && a.tileId === selectedPiece,
     );
-  }, [selectedPiece, turnState, currentPlayer]);
+  })();
 
-  const handlePieceSelect = useCallback(
-    (piece: "pawn" | TileId) => {
-      if (pendingAction) return;
-      setSelectedPiece(piece);
-    },
-    [pendingAction],
-  );
+  const handlePieceSelect = (piece: "pawn" | TileId) => {
+    if (pendingAction) return;
+    setSelectedPiece(piece);
+  };
 
-  const handleActionSelect = useCallback((action: Action) => {
+  const handleActionSelect = (action: Action) => {
     setPendingAction(action);
     setSelectedPiece(null);
-  }, []);
+  };
 
-  const handleConfirm = useCallback(() => {
+  const handleConfirm = () => {
     if (!pendingAction) return;
 
     const result = submitAction(turnState, currentPlayer, pendingAction);
     saveTurnState(result.turnState);
     setPendingAction(null);
-  }, [turnState, currentPlayer, pendingAction]);
+  };
 
-  const handleClear = useCallback(() => {
+  const handleClear = () => {
     setPendingAction(null);
     setSelectedPiece(null);
-  }, []);
+  };
 
   // Winner screen
   if (gameState.winner) {
     return (
       <div className="flex flex-col items-center">
-        <h1 className="mb-5 text-2xl font-bold">Garmish</h1>
-        <h2 className="mb-5 text-xl font-bold">Winner: Player {gameState.winner}!</h2>
-        <div className="mb-5">
-          <div>P1 Score: {gameState.scores[1]}/3</div>
-          <div>P2 Score: {gameState.scores[2]}/3</div>
-        </div>
-        <button
-          onClick={() => {
-            const newInitialState = createInitialState();
-            saveTurnState(createInitialTurnState(newInitialState));
-            setPendingAction(null);
-            setSelectedPiece(null);
-          }}
-          className="border-foreground hover:bg-foreground bg-background hover:text-background border px-5 py-2.5"
-        >
-          Reset Game
-        </button>
+        <h2 className="mb-5 font-serif font-semibold uppercase">
+          Winner: Player {gameState.winner}
+        </h2>
+        <NewGameButton />
       </div>
     );
   }
 
-  // Check if current player has any valid actions
-  const availableActions = getAvailableActions(turnState, currentPlayer);
-  const hasAnyValidMoves = availableActions.length > 0;
-
   return (
     <div className="flex flex-col items-center">
-      <h1 className="mb-4 font-serif text-2xl font-medium uppercase">Garmish</h1>
-
-      {!hasAnyValidMoves && (
-        <div className="border-foreground mb-5 border bg-[#fdd] p-2.5">
-          No valid moves available!
-        </div>
-      )}
-
-      <div className="mb-6 w-96 max-w-full">
+      <div className="mb-6 w-md max-w-full">
         <Board
           state={gameState}
           currentPlayer={currentPlayer}

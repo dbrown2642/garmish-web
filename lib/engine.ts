@@ -189,6 +189,39 @@ export function isDeadCell(state: GameState, pos: Position): boolean {
 // VALIDATION & AVAILABLE MOVES
 // ============================================================================
 
+export function getActionDestination(
+  state: GameState,
+  action: Action,
+  player: Player,
+): Position | null {
+  if (action.type === "vote") {
+    return applyDirection(state.pawn, action.direction);
+  }
+
+  const tile = state.tiles.find((t) => t.id === action.tileId && t.player === player && !t.scored);
+  if (!tile) return null;
+  return applyDirection(tile.position, action.direction);
+}
+
+export function getLockoutsForCell(
+  state: GameState,
+  pos: Position,
+  tile: Tile | undefined,
+): {
+  pawnLockoutsP1: CardinalDirection[];
+  pawnLockoutsP2: CardinalDirection[];
+  tileLockouts: Direction[];
+} {
+  const isPawn = positionsEqual(state.pawn, pos);
+  const lockouts = state.lockouts;
+
+  return {
+    pawnLockoutsP1: isPawn && lockouts ? lockouts[1].pawn : [],
+    pawnLockoutsP2: isPawn && lockouts ? lockouts[2].pawn : [],
+    tileLockouts: tile && lockouts ? lockouts[tile.player].tiles[tile.id] : [],
+  };
+}
+
 export function getValidPawnDirections(state: GameState, player: Player): CardinalDirection[] {
   const deadCells = getDeadCells(state);
   return CARDINAL_DIRECTIONS.filter((dir) => {
