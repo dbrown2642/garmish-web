@@ -12,7 +12,7 @@ const SESSION_MAX_AGE = 60 * 60 * 24 * 365; // 1 year
  */
 export function getOrCreateSessionId(): string {
   if (typeof window === "undefined") {
-    throw new Error("getOrCreateSessionId can only be called on the client");
+    return ""; // Return empty string on server - component will handle loading state
   }
 
   let sessionId = getCookie(SESSION_COOKIE_NAME);

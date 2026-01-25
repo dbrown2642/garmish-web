@@ -9,7 +9,6 @@
  */
 
 import type * as games from "../games.js";
-import type * as tasks from "../tasks.js";
 
 import type {
   ApiFromModules,
@@ -19,7 +18,6 @@ import type {
 
 declare const fullApi: ApiFromModules<{
   games: typeof games;
-  tasks: typeof tasks;
 }>;
 
 /**

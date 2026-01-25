@@ -119,20 +119,6 @@ export function Rules() {
             </div>
 
             <section>
-              <h2 className="mb-2 font-serif text-base font-bold uppercase">Appendix I</h2>
-              <p>
-                Garmish is in <b>experimental preview</b>. Soon, gameplay will involve two players
-                simultaneously acting on separate devices. For testing purposes, players must
-                currently go one at a time on a single device. You can pass it back and forth. No
-                peaking!
-              </p>
-            </section>
-
-            <div className="overflow-hidden leading-2 whitespace-nowrap">
-              ********************************************************************************************************************************************************************************************************
-            </div>
-
-            <section>
               <h2 className="mb-2 font-serif text-base font-bold uppercase">Appendix II</h2>
               <p>
                 Game mechanics are still in flux. While this is quite fun to play, it becomes less
