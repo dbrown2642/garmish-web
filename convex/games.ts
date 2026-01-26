@@ -479,7 +479,7 @@ export const executeAIMove = internalAction({
     const turnState = gameStateToTurnState(game);
 
     try {
-      const aiMove = await generateAIMove(turnState, history);
+      const aiMove = await generateAIMove(turnState, history, gameId);
 
       // Submit AI action
       await ctx.runMutation(internal.games.submitAIAction, {

@@ -4,6 +4,20 @@ import type { Action, GameState, Position, TileId, TurnState } from "./engine";
 import { getAvailableActions, resolve } from "./engine";
 
 // ============================================================================
+// HELPERS
+// ============================================================================
+
+function hashString(str: string): number {
+  let hash = 0;
+  for (let i = 0; i < str.length; i++) {
+    const char = str.charCodeAt(i);
+    hash = (hash << 5) - hash + char;
+    hash = hash & hash; // Convert to 32bit integer
+  }
+  return Math.abs(hash);
+}
+
+// ============================================================================
 // TYPES
 // ============================================================================
 
@@ -212,7 +226,11 @@ function parseAIResponse(text: string, availableMoves: Action[]): Action {
 // MAIN AI MOVE GENERATION
 // ============================================================================
 
-export async function generateAIMove(turnState: TurnState, history?: GameHistory): Promise<Action> {
+export async function generateAIMove(
+  turnState: TurnState,
+  history?: GameHistory,
+  gameId?: string,
+): Promise<Action> {
   // Generate tactical analysis
   const analysis = analyzeTacticalSituation(turnState);
 
@@ -224,7 +242,7 @@ export async function generateAIMove(turnState: TurnState, history?: GameHistory
     const { text } = await generateText({
       model: google("gemini-3-flash-preview"),
       prompt,
-      temperature: 0.7,
+      seed: gameId ? hashString(gameId) : undefined,
       providerOptions: {
         google: {
           thinkingConfig: {
