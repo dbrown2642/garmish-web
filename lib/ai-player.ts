@@ -305,7 +305,25 @@ ${importantVotes.length > 0 ? `Key vote outcomes:\n${importantVotes.map((v) => `
 YOUR AVAILABLE MOVES
 ${analysis.myAvailableMoves.map((m, i) => `${i + 1}. ${m.type === "vote" ? `Vote ${m.direction}` : `Move ${m.tileId} ${m.direction}`}`).join("\n")}
 
-STRATEGY: Prioritize blocking critical threats, take calculated scoring opportunities, position for future advantage. You have access to game history, make decisions based on both tactical analysis and emergent opponnent patterns.
+DECISION FRAMEWORK:
+1. ANALYZE RISK/REWARD: For each available move, identify:
+   - Which opponent moves result in YOU scoring (from Offensive section)
+   - Which opponent moves result in OPPONENT scoring (from Defensive section)
+   - Which opponent moves result in neutral positioning
+
+2. PREDICT OPPONENT: Based on game history and current board state:
+   - Is opponent in scoring position? (likely to be aggressive)
+   - Is opponent defending? (likely to block your threats)
+   - What patterns have they shown? (aggressive vs defensive player style)
+
+3. CHOOSE BASED ON EXPECTED VALUE:
+   - If opponent likely blocks you: choose positioning/defensive move
+   - If opponent likely goes for their own score: choose the counter that blocks them OR go for mutual scoring race
+   - If opponent pattern is unclear: balance offense and defense
+
+4. SCORING URGENCY: Consider score state - if you're behind, take more risks; if ahead, play safer
+
+CRITICAL: Both Offensive and Defensive sections may reference the SAME move of yours. A move isn't "safe" or "dangerous" in isolation - it depends on what you predict the opponent will do. Use game history to infer opponent tendencies.
 
 Respond with ONLY the move number (1-${analysis.myAvailableMoves.length}).`;
 }
