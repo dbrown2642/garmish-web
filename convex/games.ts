@@ -5,6 +5,7 @@ import {
   resolve,
   type Action,
   type GameState,
+  type Tile,
   type TurnState,
 } from "~/lib/engine";
 import { internal } from "./_generated/api";
@@ -523,6 +524,9 @@ export const getGameHistory = internalMutation({
     gameId: v.id("games"),
   },
   handler: async (ctx, { gameId }) => {
+    const game = await ctx.db.get(gameId);
+    if (!game) return [];
+
     const actions = await ctx.db
       .query("actions")
       .withIndex("by_game", (q) => q.eq("gameId", gameId))
@@ -542,15 +546,47 @@ export const getGameHistory = internalMutation({
       }
     }
 
-    // Convert to sorted array of complete turns
-    return Array.from(turnMap.entries())
-      .filter(([_, turn]) => turn.p1 && turn.p2) // Only include completed turns
-      .sort(([a], [b]) => a - b)
-      .map(([turnNumber, turn]) => ({
+    // Build history by replaying game from initial state
+    let currentState = createInitialState();
+    const history = [];
+
+    for (const [turnNumber, turn] of Array.from(turnMap.entries()).sort(([a], [b]) => a - b)) {
+      if (!turn.p1 || !turn.p2) continue; // Skip incomplete turns
+
+      const result = resolve(currentState, turn.p1, turn.p2);
+
+      // Determine outcome
+      let outcome: string;
+      if (result.lockout) {
+        outcome = "LOCKOUT";
+      } else {
+        const newState = result.newState;
+        const scoredTile = newState.tiles.find(
+          (t) =>
+            t.scored &&
+            !currentState.tiles.find(
+              (oldT: Tile) => oldT.id === t.id && oldT.player === t.player && oldT.scored,
+            ),
+        );
+
+        if (scoredTile) {
+          outcome = `pawn (${newState.pawn.x},${newState.pawn.y}), ${scoredTile.player === 1 ? "OPP" : "YOU"} SCORED ${scoredTile.id}`;
+        } else {
+          outcome = `pawn (${newState.pawn.x},${newState.pawn.y})`;
+        }
+
+        currentState = newState;
+      }
+
+      history.push({
         turnNumber,
-        p1Action: turn.p1!,
-        p2Action: turn.p2!,
-      }));
+        p1Action: turn.p1,
+        p2Action: turn.p2,
+        outcome,
+      });
+    }
+
+    return history;
   },
 });
 
