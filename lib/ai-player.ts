@@ -305,7 +305,7 @@ ${importantVotes.length > 0 ? `Key vote outcomes:\n${importantVotes.map((v) => `
 YOUR AVAILABLE MOVES
 ${analysis.myAvailableMoves.map((m, i) => `${i + 1}. ${m.type === "vote" ? `Vote ${m.direction}` : `Move ${m.tileId} ${m.direction}`}`).join("\n")}
 
-STRATEGY: Prioritize blocking critical threats, take guaranteed scoring opportunities, position for future advantage.
+STRATEGY: Prioritize blocking critical threats, take calculated scoring opportunities, position for future advantage. You have access to game history, make decisions based on both tactical analysis and emergent opponnent patterns.
 
 Respond with ONLY the move number (1-${analysis.myAvailableMoves.length}).`;
 }
