@@ -107,6 +107,96 @@ wrap(x) = ((x % 5) + 5) % 5
 - **Tile movement**: Up to 3 tiles × 8 directions = 24 options, reduced by scored tiles and active lockouts
 - **Total per player**: 4-28 options depending on game state
 
+# Technical Architecture
+
+## Stack
+
+- **Next.js 16** (App Router) with server/client components
+- **Convex** - Real-time backend and database
+- **TypeScript** - Strict mode enabled
+- **Tailwind CSS** - Utility-first styling
+
+## Project Structure
+
+```
+/app
+  /game/[id]/page.tsx           # Dynamic route for game instances
+  /convex-client-provider.tsx   # Convex React client wrapper
+  layout.tsx                    # Root layout with ConvexProvider
+
+/components
+  game.tsx                      # Main game orchestration component
+  board.tsx                     # 5×5 grid renderer
+  cell.tsx                      # Individual cell with hover states
+  new-game.tsx                  # Game creation button
+
+/lib
+  engine.ts                     # Pure game logic (framework-agnostic)
+  session.ts                    # Cookie-based session management
+
+/convex
+  schema.ts                     # Database schema (games, actions tables)
+  games.ts                      # Mutations and queries for game state
+```
+
+## Architecture Decisions
+
+### Game Logic Separation
+- **`lib/engine.ts`** contains all game rules as pure functions
+- Framework-agnostic - can be used by any frontend or backend
+- All validation, movement, lockout, and scoring logic lives here
+- No side effects or I/O operations
+
+### Multiplayer Model
+- **Simultaneous submission** - both players submit actions independently
+- Turn resolves when both players have submitted
+- Players can change their action before opponent submits
+- Real-time updates via Convex subscriptions
+
+### State Management
+- **Server-authoritative** - Convex backend is source of truth
+- Client uses `useQuery` for reactive reads
+- Client uses `useMutation` for writes (validated server-side)
+- No client-side state persistence
+
+### Session Management
+- Cookie-based (`garmish-session`)
+- UUID generated on first visit
+- Passed to Convex mutations/queries for player identification
+- No authentication system (sessions are anonymous)
+
+### Routing
+- Dynamic route: `/game/[id]`
+- Game IDs are Convex-generated document IDs
+- Player 1 creates game → gets ID → shares URL
+- Player 2 visits URL → auto-joins game
+
+## Data Flow
+
+```
+User Action
+    ↓
+Game Component (client)
+    ↓
+useMutation(api.games.submitAction)
+    ↓
+Convex Backend
+    ↓
+engine.ts validation
+    ↓
+Store in actions table
+    ↓
+Both players submitted?
+    ↓ Yes
+engine.ts resolution
+    ↓
+Update game state
+    ↓
+useQuery subscribes (both clients)
+    ↓
+React re-renders
+```
+
 # Writing Code For This Project
 
 ## Code Style Guidelines

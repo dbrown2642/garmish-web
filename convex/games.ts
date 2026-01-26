@@ -7,8 +7,9 @@ import {
   type GameState,
   type TurnState,
 } from "~/lib/engine";
+import { internal } from "./_generated/api";
 import type { Id } from "./_generated/dataModel";
-import { mutation, query } from "./_generated/server";
+import { internalAction, internalMutation, mutation, query } from "./_generated/server";
 
 // ============================================================================
 // MUTATIONS
@@ -21,21 +22,31 @@ import { mutation, query } from "./_generated/server";
 export const createGame = mutation({
   args: {
     sessionId: v.string(),
+    mode: v.union(v.literal("pvp"), v.literal("ai")),
   },
-  handler: async (ctx, { sessionId }): Promise<Id<"games">> => {
+  handler: async (ctx, { sessionId, mode }): Promise<Id<"games">> => {
     const initialState = createInitialState();
 
     const gameId = await ctx.db.insert("games", {
+      mode,
       player1SessionId: sessionId,
-      player2SessionId: null,
+      player2SessionId: mode === "ai" ? "ai" : null,
       pawn: initialState.pawn,
       tiles: initialState.tiles,
       scores: initialState.scores,
       winner: initialState.winner,
       lockouts: initialState.lockouts,
       turnNumber: 0,
-      status: "waiting_for_p2",
+      status: mode === "ai" ? "active" : "waiting_for_p2",
     });
+
+    // If AI mode, trigger AI move for turn 0
+    if (mode === "ai") {
+      await ctx.scheduler.runAfter(0, internal.games.executeAIMove, {
+        gameId,
+        turnNumber: 0,
+      });
+    }
 
     return gameId;
   },
@@ -181,6 +192,8 @@ export const submitAction = mutation({
         p2Action.action,
       );
 
+      const newTurnNumber = game.turnNumber + 1;
+
       // Update game state
       await ctx.db.patch(gameId, {
         pawn: newState.pawn,
@@ -188,13 +201,19 @@ export const submitAction = mutation({
         scores: newState.scores,
         winner: newState.winner,
         lockouts: newState.lockouts,
-        turnNumber: game.turnNumber + 1,
+        turnNumber: newTurnNumber,
         status: newState.winner !== null ? "completed" : "active",
       });
 
-      // Delete the resolved actions
-      await ctx.db.delete(p1Action._id);
-      await ctx.db.delete(p2Action._id);
+      // Keep actions as history (no longer deleting)
+
+      // If AI mode and game not over, trigger AI move for next turn
+      if (game.mode === "ai" && newState.winner === null) {
+        await ctx.scheduler.runAfter(0, internal.games.executeAIMove, {
+          gameId,
+          turnNumber: newTurnNumber,
+        });
+      }
     }
   },
 });
@@ -416,3 +435,225 @@ function isActionValid(action: Action, availableActions: Action[]): boolean {
     return false;
   });
 }
+
+// ============================================================================
+// AI PLAYER
+// ============================================================================
+
+/**
+ * Execute an AI move for Player 2.
+ * This is triggered automatically when a turn starts in AI mode.
+ */
+export const executeAIMove = internalAction({
+  args: {
+    gameId: v.id("games"),
+    turnNumber: v.number(),
+  },
+  handler: async (ctx, { gameId, turnNumber }) => {
+    // Get current game state by running a mutation
+    const game = await ctx.runMutation(internal.games.getGameForAI, { gameId });
+
+    if (!game) {
+      console.error("AI: Game not found:", gameId);
+      return;
+    }
+
+    // Verify this is still the correct turn
+    if (game.turnNumber !== turnNumber) {
+      console.log("AI: Turn already resolved, skipping");
+      return;
+    }
+
+    // Verify game is still active
+    if (game.winner !== null) {
+      console.log("AI: Game already over, skipping");
+      return;
+    }
+
+    // Get game history
+    const history = await ctx.runMutation(internal.games.getGameHistory, { gameId });
+
+    // Generate AI move
+    const { generateAIMove } = await import("~/lib/ai-player");
+    const turnState = gameStateToTurnState(game);
+
+    try {
+      const aiMove = await generateAIMove(turnState, history);
+
+      // Submit AI action
+      await ctx.runMutation(internal.games.submitAIAction, {
+        gameId,
+        turnNumber,
+        action: aiMove,
+      });
+    } catch (error) {
+      console.error("AI move generation failed:", error);
+
+      // Fallback: submit random valid move
+      const availableActions = getAvailableActions(turnState, 2);
+      if (availableActions.length > 0) {
+        const randomAction = availableActions[Math.floor(Math.random() * availableActions.length)];
+        await ctx.runMutation(internal.games.submitAIAction, {
+          gameId,
+          turnNumber,
+          action: randomAction,
+        });
+      }
+    }
+  },
+});
+
+/**
+ * Internal query to get game state for AI processing.
+ */
+export const getGameForAI = internalMutation({
+  args: {
+    gameId: v.id("games"),
+  },
+  handler: async (ctx, { gameId }) => {
+    return await ctx.db.get(gameId);
+  },
+});
+
+/**
+ * Internal query to get game history for AI processing.
+ */
+export const getGameHistory = internalMutation({
+  args: {
+    gameId: v.id("games"),
+  },
+  handler: async (ctx, { gameId }) => {
+    const actions = await ctx.db
+      .query("actions")
+      .withIndex("by_game", (q) => q.eq("gameId", gameId))
+      .collect();
+
+    // Group by turn number
+    const turnMap = new Map<number, { p1?: Action; p2?: Action }>();
+    for (const action of actions) {
+      if (!turnMap.has(action.turnNumber)) {
+        turnMap.set(action.turnNumber, {});
+      }
+      const turn = turnMap.get(action.turnNumber)!;
+      if (action.player === 1) {
+        turn.p1 = action.action;
+      } else {
+        turn.p2 = action.action;
+      }
+    }
+
+    // Convert to sorted array of complete turns
+    return Array.from(turnMap.entries())
+      .filter(([_, turn]) => turn.p1 && turn.p2) // Only include completed turns
+      .sort(([a], [b]) => a - b)
+      .map(([turnNumber, turn]) => ({
+        turnNumber,
+        p1Action: turn.p1!,
+        p2Action: turn.p2!,
+      }));
+  },
+});
+
+/**
+ * Internal mutation to submit an AI action.
+ * Similar to submitAction but bypasses session validation.
+ */
+export const submitAIAction = internalMutation({
+  args: {
+    gameId: v.id("games"),
+    turnNumber: v.number(),
+    action: v.union(
+      v.object({
+        type: v.literal("vote"),
+        direction: v.union(v.literal("U"), v.literal("D"), v.literal("L"), v.literal("R")),
+      }),
+      v.object({
+        type: v.literal("moveTile"),
+        tileId: v.union(v.literal("A"), v.literal("B"), v.literal("C")),
+        direction: v.union(
+          v.literal("U"),
+          v.literal("D"),
+          v.literal("L"),
+          v.literal("R"),
+          v.literal("UL"),
+          v.literal("UR"),
+          v.literal("DL"),
+          v.literal("DR"),
+        ),
+      }),
+    ),
+  },
+  handler: async (ctx, { gameId, turnNumber, action }) => {
+    const game = await ctx.db.get(gameId);
+    if (!game) {
+      throw new Error("Game not found");
+    }
+
+    // Verify turn number matches
+    if (game.turnNumber !== turnNumber) {
+      console.log("AI: Turn number mismatch, skipping submission");
+      return;
+    }
+
+    // Check if AI (player 2) already submitted for this turn
+    const existingAction = await ctx.db
+      .query("actions")
+      .withIndex("by_game_turn_player", (q) =>
+        q.eq("gameId", gameId).eq("turnNumber", turnNumber).eq("player", 2),
+      )
+      .first();
+
+    if (existingAction) {
+      console.log("AI: Already submitted for this turn, skipping");
+      return;
+    }
+
+    // Store the AI action
+    await ctx.db.insert("actions", {
+      gameId,
+      turnNumber,
+      player: 2,
+      action: action as Action,
+    });
+
+    // Check if both players have now submitted
+    const p1Action = await ctx.db
+      .query("actions")
+      .withIndex("by_game_turn_player", (q) =>
+        q.eq("gameId", gameId).eq("turnNumber", turnNumber).eq("player", 1),
+      )
+      .first();
+
+    // If both submitted, resolve the turn
+    if (p1Action) {
+      const { newState } = resolve(
+        gameStateToTurnState(game).gameState,
+        p1Action.action,
+        action as Action,
+      );
+
+      const newTurnNumber = turnNumber + 1;
+
+      // Update game state
+      await ctx.db.patch(gameId, {
+        pawn: newState.pawn,
+        tiles: newState.tiles,
+        scores: newState.scores,
+        winner: newState.winner,
+        lockouts: newState.lockouts,
+        turnNumber: newTurnNumber,
+        status: newState.winner !== null ? "completed" : "active",
+      });
+
+      // Keep actions as history (no longer deleting)
+
+      // If game not over, trigger AI move for next turn
+      if (newState.winner === null) {
+        await ctx.scheduler.runAfter(0, internal.games.executeAIMove, {
+          gameId,
+          turnNumber: newTurnNumber,
+        });
+      }
+    }
+  },
+});

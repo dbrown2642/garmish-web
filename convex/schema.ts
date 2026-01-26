@@ -3,6 +3,9 @@ import { v } from "convex/values";
 
 export default defineSchema({
   games: defineTable({
+    // Game mode
+    mode: v.union(v.literal("pvp"), v.literal("ai")),
+
     // Player identity
     player1SessionId: v.string(),
     player2SessionId: v.union(v.string(), v.null()),

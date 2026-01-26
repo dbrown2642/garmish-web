@@ -193,7 +193,7 @@ export function Game({ gameId }: GameProps) {
 
         {!opponentSubmitted && iSubmitted && (
           <p className="text-foreground cursor-default px-2 py-0.5 text-lg uppercase">
-            Waiting for opponent
+            {game.mode === "ai" ? "AI is thinking..." : "Waiting for opponent"}
           </p>
         )}
 
