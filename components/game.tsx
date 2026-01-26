@@ -148,12 +148,6 @@ export function Game({ gameId }: GameProps) {
     return (
       <div className="flex flex-col items-center gap-4">
         <h2 className="font-serif font-semibold uppercase">Winner: Player {gameState.winner}</h2>
-        <button
-          onClick={handleRematch}
-          className="hover:bg-foreground hover:text-background cursor-pointer py-0.5 text-sm uppercase"
-        >
-          Rematch
-        </button>
         <NewGameButton />
       </div>
     );
