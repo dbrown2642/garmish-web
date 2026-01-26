@@ -266,16 +266,13 @@ ${formatHistory(history)}
 
 RULES
 - 5×5 board, edges wrap (toroidal)
-- Win: Score all 3 of your tiles (tile and pawn occupy same cell)
-- Each turn: Both players simultaneously choose to either vote pawn direction (U/D/L/R) OR move one of their tiles (8 directions)
+- Win: Score all 3 of your tiles (when pawn lands on them OR tile lands on pawn)
+- Each turn: Both players simultaneously vote pawn direction (U/D/L/R) OR move a tile (cardinal directions or diagonals)
 - Resolution:
   * Both vote: same direction = pawn moves 2 spaces, opposite = lockout (no movement), different = diagonal (1 space)
   * One votes, one moves tile: pawn moves 1 space in vote direction, tile moves
   * Both move tiles: both tiles move, pawn doesn't move
 - Scored tiles become dead cells (block all movement)
-
-STAKES
-This is a simultaneous move prediction game. Scoring opportunities occur almost every turn for both players. Both you and your opponent are constantly threatening to score. The player who better predicts their opponent's moves wins. You must engage with the tactical situation every turn - this is a race.
 
 CURRENT STATE
 Score: You ${yourScore}/3 | Opponent ${oppScore}/3
@@ -298,16 +295,25 @@ ${
 }
 ${historySection}
 TACTICAL ANALYSIS
+
 Offensive (you score):
 ${analysis.offensiveOpportunities.length === 0 ? "- None" : analysis.offensiveOpportunities.map((o) => `- ${o.description}`).join("\n")}
 
 Defensive (opponent threatens):
 ${analysis.defensiveThreats.length === 0 ? "- None" : analysis.defensiveThreats.map((t) => `- ${t.description}`).join("\n")}
 
+IMPORTANT MOVES
 ${importantVotes.length > 0 ? `Key vote outcomes:\n${importantVotes.map((v) => `- You:${v.iVote} Opp:${v.opponentVotes} → (${v.pawnLandsAt.x},${v.pawnLandsAt.y})${v.lockout ? " LOCKOUT" : ""}${v.scoring ? ` P${v.scoring.player} SCORES` : ""}`).join("\n")}` : ""}
 
 YOUR AVAILABLE MOVES
 ${analysis.myAvailableMoves.map((m, i) => `${i + 1}. ${m.type === "vote" ? `Vote ${m.direction}` : `Move ${m.tileId} ${m.direction}`}`).join("\n")}
+
+STRATEGY (IN ORDER)
+1. Prioritize IMPORTANT MOVES
+2. Block opponent from scoring
+3. Score your tiles
+4. Position for future advantage
+5. Learn from opponent's patterns
 
 Respond with ONLY the move number (1-${analysis.myAvailableMoves.length}).`;
 }
