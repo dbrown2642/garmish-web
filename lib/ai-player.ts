@@ -26,7 +26,6 @@ type OffensiveOpportunity = {
   opponentMove: Action | null;
   outcome: ScoringOutcome;
   description: string;
-  confidence: "guaranteed" | "conditional";
 };
 
 type DefensiveThread = {
@@ -34,7 +33,6 @@ type DefensiveThread = {
   myMove: Action | null;
   outcome: ScoringOutcome;
   description: string;
-  severity: "critical" | "moderate";
 };
 
 type VoteCombination = {
@@ -125,8 +123,7 @@ function analyzeTacticalSituation(turnState: TurnState): TacticalAnalysis {
         myMove,
         opponentMove: null,
         outcome: scoringOutcome,
-        description: `Guaranteed: ${myMove.type === "vote" ? `Vote ${myMove.direction}` : `Move ${myMove.tileId} ${myMove.direction}`} scores tile ${scoringOutcome.tileId} at (${scoringOutcome.position.x},${scoringOutcome.position.y})`,
-        confidence: "guaranteed",
+        description: `${myMove.type === "vote" ? `Vote ${myMove.direction}` : `Move ${myMove.tileId} ${myMove.direction}`} scores tile ${scoringOutcome.tileId} regardless of opponent action`,
       });
     }
 
@@ -139,7 +136,6 @@ function analyzeTacticalSituation(turnState: TurnState): TacticalAnalysis {
           opponentMove: oppMove,
           outcome,
           description: `If opponent ${oppMove.type === "vote" ? `votes ${oppMove.direction}` : `moves ${oppMove.tileId} ${oppMove.direction}`} and I ${myMove.type === "vote" ? `vote ${myMove.direction}` : `move ${myMove.tileId} ${myMove.direction}`}, I score ${outcome.tileId}`,
-          confidence: "conditional",
         });
       }
     }
@@ -169,8 +165,7 @@ function analyzeTacticalSituation(turnState: TurnState): TacticalAnalysis {
         opponentMove: oppMove,
         myMove: null,
         outcome: scoringOutcome,
-        description: `CRITICAL: Opponent ${oppMove.type === "vote" ? `votes ${oppMove.direction}` : `moves ${oppMove.tileId} ${oppMove.direction}`} scores ${scoringOutcome.tileId} regardless of my action`,
-        severity: "critical",
+        description: `Opponent ${oppMove.type === "vote" ? `votes ${oppMove.direction}` : `moves ${oppMove.tileId} ${oppMove.direction}`} scores ${scoringOutcome.tileId} regardless of my action`,
       });
     }
 
@@ -183,7 +178,6 @@ function analyzeTacticalSituation(turnState: TurnState): TacticalAnalysis {
           myMove,
           outcome,
           description: `If opponent ${oppMove.type === "vote" ? `votes ${oppMove.direction}` : `moves ${oppMove.tileId} ${oppMove.direction}`} and I ${myMove.type === "vote" ? `vote ${myMove.direction}` : `move ${myMove.tileId} ${myMove.direction}`}, opponent scores ${outcome.tileId}`,
-          severity: "moderate",
         });
       }
     }
@@ -265,16 +259,26 @@ ${formatHistory(history)}
 `
       : "";
 
+  const yourScore = state.tiles.filter((t) => t.player === 2 && t.scored).length;
+  const oppScore = state.tiles.filter((t) => t.player === 1 && t.scored).length;
+
   return `GARMISH - You are Player 2
 
 RULES
 - 5×5 board, edges wrap (toroidal)
-- Win: Score all 3 of your tiles (when pawn lands on them OR tile lands on pawn)
-- Each turn: Both players simultaneously vote pawn direction (U/D/L/R) OR move a tile (cardinal directions or diagonals)
-- Vote outcomes: Same direction = 2 spaces, opposite = lockout, different = diagonal
-- Scored tiles become dead cells that block movement
+- Win: Score all 3 of your tiles (tile and pawn occupy same cell)
+- Each turn: Both players simultaneously choose to either vote pawn direction (U/D/L/R) OR move one of their tiles (8 directions)
+- Resolution:
+  * Both vote: same direction = pawn moves 2 spaces, opposite = lockout (no movement), different = diagonal (1 space)
+  * One votes, one moves tile: pawn moves 1 space in vote direction, tile moves
+  * Both move tiles: both tiles move, pawn doesn't move
+- Scored tiles become dead cells (block all movement)
+
+STAKES
+This is a simultaneous move prediction game. Scoring opportunities occur almost every turn for both players. Both you and your opponent are constantly threatening to score. The player who better predicts their opponent's moves wins. You must engage with the tactical situation every turn - this is a race.
 
 CURRENT STATE
+Score: You ${yourScore}/3 | Opponent ${oppScore}/3
 Pawn: (${state.pawn.x},${state.pawn.y})
 Your tiles: ${state.tiles
     .filter((t) => t.player === 2 && !t.scored)
@@ -295,35 +299,15 @@ ${
 ${historySection}
 TACTICAL ANALYSIS
 Offensive (you score):
-${analysis.offensiveOpportunities.length === 0 ? "- None" : analysis.offensiveOpportunities.map((o) => `- [${o.confidence.toUpperCase()}] ${o.description}`).join("\n")}
+${analysis.offensiveOpportunities.length === 0 ? "- None" : analysis.offensiveOpportunities.map((o) => `- ${o.description}`).join("\n")}
 
 Defensive (opponent threatens):
-${analysis.defensiveThreats.length === 0 ? "- None" : analysis.defensiveThreats.map((t) => `- [${t.severity.toUpperCase()}] ${t.description}`).join("\n")}
+${analysis.defensiveThreats.length === 0 ? "- None" : analysis.defensiveThreats.map((t) => `- ${t.description}`).join("\n")}
 
 ${importantVotes.length > 0 ? `Key vote outcomes:\n${importantVotes.map((v) => `- You:${v.iVote} Opp:${v.opponentVotes} → (${v.pawnLandsAt.x},${v.pawnLandsAt.y})${v.lockout ? " LOCKOUT" : ""}${v.scoring ? ` P${v.scoring.player} SCORES` : ""}`).join("\n")}` : ""}
 
 YOUR AVAILABLE MOVES
 ${analysis.myAvailableMoves.map((m, i) => `${i + 1}. ${m.type === "vote" ? `Vote ${m.direction}` : `Move ${m.tileId} ${m.direction}`}`).join("\n")}
-
-DECISION FRAMEWORK:
-1. ANALYZE RISK/REWARD: For each available move, identify:
-   - Which opponent moves result in YOU scoring (from Offensive section)
-   - Which opponent moves result in OPPONENT scoring (from Defensive section)
-   - Which opponent moves result in neutral positioning
-
-2. PREDICT OPPONENT: Based on game history and current board state:
-   - Is opponent in scoring position? (likely to be aggressive)
-   - Is opponent defending? (likely to block your threats)
-   - What patterns have they shown? (aggressive vs defensive player style)
-
-3. CHOOSE BASED ON EXPECTED VALUE:
-   - If opponent likely blocks you: choose positioning/defensive move
-   - If opponent likely goes for their own score: choose the counter that blocks them OR go for mutual scoring race
-   - If opponent pattern is unclear: balance offense and defense
-
-4. SCORING URGENCY: Consider score state - if you're behind, take more risks; if ahead, play safer
-
-CRITICAL: Both Offensive and Defensive sections may reference the SAME move of yours. A move isn't "safe" or "dangerous" in isolation - it depends on what you predict the opponent will do. Use game history to infer opponent tendencies.
 
 Respond with ONLY the move number (1-${analysis.myAvailableMoves.length}).`;
 }
