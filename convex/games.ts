@@ -41,6 +41,13 @@ const actionValidator = v.union(
   }),
 );
 
+const aiPlanValidator = v.union(v.null(), v.object({
+  goal: v.union(v.literal("attack"), v.literal("defend"), v.literal("reposition")),
+  targetTile: v.union(v.literal("A"), v.literal("B"), v.literal("C"), v.null()),
+  opponentStyle: v.union(v.literal("votes"), v.literal("tiles"), v.literal("mixed")),
+  createdTurn: v.number(),
+}));
+
 function currentGame(game: Doc<"games">): boolean {
   return game.player1UserId !== undefined && game.attemptNumber !== undefined;
 }
@@ -304,15 +311,18 @@ export const executeAIMove = internalAction({
     const { generateAIMove } = await import("~/lib/ai-player");
     const state = turnState(game);
     let action: Action;
+    let plan = game.aiPlan ?? null;
     try {
-      action = await generateAIMove(state, history, gameId);
+      const decision = await generateAIMove(state, history, plan, game.turnNumber);
+      action = decision.move;
+      plan = decision.plan;
     } catch (error) {
       console.error("AI move generation failed:", error);
       const available = getAvailableActions(state, 2);
       if (available.length === 0) return;
       action = available[Math.floor(Math.random() * available.length)];
     }
-    await ctx.runMutation(internal.games.submitAIAction, { gameId, attemptNumber, action });
+    await ctx.runMutation(internal.games.submitAIAction, { gameId, attemptNumber, action, plan });
   },
 });
 
@@ -369,8 +379,8 @@ export const getGameHistory = internalQuery({
 });
 
 export const submitAIAction = internalMutation({
-  args: { gameId: v.id("games"), attemptNumber: v.number(), action: actionValidator },
-  handler: async (ctx, { gameId, attemptNumber, action }): Promise<void> => {
+  args: { gameId: v.id("games"), attemptNumber: v.number(), action: actionValidator, plan: v.optional(aiPlanValidator) },
+  handler: async (ctx, { gameId, attemptNumber, action, plan }): Promise<void> => {
     const game = await ctx.db.get(gameId);
     if (
       !game ||
@@ -389,6 +399,7 @@ export const submitAIAction = internalMutation({
       )
       .first();
     if (existing) return;
+    if (plan) await ctx.db.patch(gameId, { aiPlan: plan });
     await ctx.db.insert("actions", {
       gameId,
       turnNumber: game.turnNumber,

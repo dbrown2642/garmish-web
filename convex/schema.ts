@@ -54,6 +54,12 @@ export default defineSchema({
     // Turn tracking
     turnNumber: v.number(),
     attemptNumber: v.optional(v.number()),
+    aiPlan: v.optional(v.object({
+      goal: v.union(v.literal("attack"), v.literal("defend"), v.literal("reposition")),
+      targetTile: v.union(v.literal("A"), v.literal("B"), v.literal("C"), v.null()),
+      opponentStyle: v.union(v.literal("votes"), v.literal("tiles"), v.literal("mixed")),
+      createdTurn: v.number(),
+    })),
 
     // Status
     status: v.union(v.literal("waiting_for_p2"), v.literal("active"), v.literal("completed")),

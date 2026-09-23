@@ -7,14 +7,13 @@
     "build": "next build",
     "start": "next start",
     "lint": "eslint",
-    "test": "vitest run"
+    "test": "vitest run",
+    "ai:bench": "tsx scripts/ai-bench.ts"
   },
   "dependencies": {
-    "@ai-sdk/anthropic": "^3.0.23",
-    "@ai-sdk/google": "^3.0.13",
     "@convex-dev/auth": "^0.0.95",
     "@vercel/analytics": "^1.6.1",
-    "ai": "^6.0.49",
+    "ai": "^7.0.112",
     "convex": "^1.46.0",
     "next": "16.1.3",
     "react": "19.2.3",
@@ -35,6 +34,7 @@
     "prettier-plugin-organize-imports": "^4.3.0",
     "prettier-plugin-tailwindcss": "^0.7.2",
     "tailwindcss": "^4",
+    "tsx": "^4.23.15",
     "typescript": "^5",
     "vite": "^7.3.6",
     "vitest": "^5.0.1"

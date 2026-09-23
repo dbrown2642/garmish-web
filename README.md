@@ -19,3 +19,9 @@ A two-player 5×5 board game built with Next.js, Convex, and anonymous Convex Au
 - `pnpm build` checks the production Next.js build.
 
 For a manual join check, open the local app in two different browser profiles. Create a PvP game in one, open its link in the other, and press **Join game**. Refresh both, try a third profile, then disconnect and reconnect one player. The UI distinguishes a claimed seat from recent online presence.
+
+## AI player
+
+The default AI simulates every legal move pair and balances predicted value against worst-case risk. Set `AI_PLAYER_POLICY=jev` on the Convex deployment to use Jev's prediction of the human's next action. If Jev fails or no Gateway key is available, the AI uses observed human actions from that game. Set `AI_PLANNER_ENABLED=1` to request a broad plan from `openai/gpt-6-luna` every four turns. The planner is optional and code validates each actual move. Both services use `AI_GATEWAY_API_KEY` set on the Convex deployment; keep it out of Git.
+
+Use `pnpm ai:bench --games=100 --seed=7` for seeded, seat-swapped policy matches against random, vote-heavy, tile-heavy, greedy, and defensive opponents. It reports wins, draws, game length, lockouts, repeated states, and score margin. A capped game counts as a draw. This is a regression tool, not a measure of human-level play. In the first small run, adaptive play beat simple opponents but often stalled against greedy play. Judge Jev with held-out human actions and prediction calibration, and judge the whole AI with human matches, win rate, game length, latency, error rate, and Gateway spend. Include ablations with the planner and Jev independently disabled. Do not tune and report final results on the same games.

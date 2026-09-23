@@ -3,5 +3,5 @@ import { defineConfig } from "vitest/config";
 
 export default defineConfig({
   resolve: { alias: { "~": path.resolve(__dirname) } },
-  test: { environment: "edge-runtime", include: ["convex/**/*.test.ts"] },
+  test: { environment: "edge-runtime", include: ["convex/**/*.test.ts", "lib/**/*.test.ts"] },
 });
