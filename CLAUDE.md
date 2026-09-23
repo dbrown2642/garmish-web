@@ -75,7 +75,7 @@ When lockout occurs:
 - **Tile move lockout**: Each player adds their chosen direction to their own personal tile lockout list for that tile
 - Players must select again with their locked directions disabled
 - Lockout directions **accumulate** for each player until turn successfully resolves
-- **Turn does not advance** - board state unchanged
+- **Turn does not advance** - board state is unchanged except accumulated lockouts; the attempt number advances
 - All lockouts clear when turn successfully resolves
 
 ## Special Rules
@@ -122,7 +122,7 @@ wrap(x) = ((x % 5) + 5) % 5
 /app
   /game/[id]/page.tsx           # Dynamic route for game instances
   /convex-client-provider.tsx   # Convex React client wrapper
-  layout.tsx                    # Root layout with ConvexProvider
+  layout.tsx                    # Root layout with Convex Auth provider
 
 /components
   game.tsx                      # Main game orchestration component
@@ -132,7 +132,6 @@ wrap(x) = ((x % 5) + 5) % 5
 
 /lib
   engine.ts                     # Pure game logic (framework-agnostic)
-  session.ts                    # Cookie-based session management
 
 /convex
   schema.ts                     # Database schema (games, actions tables)
@@ -159,17 +158,17 @@ wrap(x) = ((x % 5) + 5) % 5
 - Client uses `useMutation` for writes (validated server-side)
 - No client-side state persistence
 
-### Session Management
-- Cookie-based (`garmish-session`)
-- UUID generated on first visit
-- Passed to Convex mutations/queries for player identification
-- No authentication system (sessions are anonymous)
+### Player Identity
+- Convex Auth creates a verified anonymous identity before game actions are available
+- Game records store authenticated user IDs, and Convex functions derive the caller's ID from the auth context
+- Browser storage preserves anonymous identity across refreshes in the same browser
+- Public game queries exclude player identities and credentials
 
 ### Routing
 - Dynamic route: `/game/[id]`
 - Game IDs are Convex-generated document IDs
 - Player 1 creates game → gets ID → shares URL
-- Player 2 visits URL → auto-joins game
+- Player 2 visits URL → chooses **Join game** to claim the seat
 
 ## Data Flow
 

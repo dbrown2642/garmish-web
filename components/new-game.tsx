@@ -3,15 +3,13 @@
 import { useMutation } from "convex/react";
 import { useRouter } from "next/navigation";
 import { api } from "~/convex/_generated/api";
-import { getOrCreateSessionId } from "~/lib/session";
 
 export function NewGameButton() {
   const router = useRouter();
   const createGame = useMutation(api.games.createGame);
 
   const handleNewGame = async (mode: "pvp" | "ai") => {
-    const sessionId = getOrCreateSessionId();
-    const gameId = await createGame({ sessionId, mode });
+    const gameId = await createGame({ mode });
     router.push(`/game/${gameId}`);
   };
 

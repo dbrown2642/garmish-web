@@ -1,3 +1,4 @@
+import { getAuthUserId } from "@convex-dev/auth/server";
 import { v } from "convex/values";
 import {
   createInitialState,
@@ -9,687 +10,398 @@ import {
   type TurnState,
 } from "~/lib/engine";
 import { internal } from "./_generated/api";
-import type { Id } from "./_generated/dataModel";
-import { internalAction, internalMutation, mutation, query } from "./_generated/server";
+import type { Doc, Id } from "./_generated/dataModel";
+import {
+  internalAction,
+  internalMutation,
+  internalQuery,
+  mutation,
+  query,
+  type MutationCtx,
+} from "./_generated/server";
 
-// ============================================================================
-// MUTATIONS
-// ============================================================================
+const actionValidator = v.union(
+  v.object({
+    type: v.literal("vote"),
+    direction: v.union(v.literal("U"), v.literal("D"), v.literal("L"), v.literal("R")),
+  }),
+  v.object({
+    type: v.literal("moveTile"),
+    tileId: v.union(v.literal("A"), v.literal("B"), v.literal("C")),
+    direction: v.union(
+      v.literal("U"),
+      v.literal("D"),
+      v.literal("L"),
+      v.literal("R"),
+      v.literal("UL"),
+      v.literal("UR"),
+      v.literal("DL"),
+      v.literal("DR"),
+    ),
+  }),
+);
 
-/**
- * Create a new game.
- * The creator becomes Player 1.
- */
+function currentGame(game: Doc<"games">): boolean {
+  return game.player1UserId !== undefined && game.attemptNumber !== undefined;
+}
+
+function gameState(game: Doc<"games">): GameState {
+  return {
+    pawn: game.pawn,
+    tiles: game.tiles,
+    scores: game.scores as GameState["scores"],
+    winner: game.winner,
+    lockouts: game.lockouts as GameState["lockouts"],
+  };
+}
+
+function turnState(game: Doc<"games">): TurnState {
+  return { gameState: gameState(game), phase: "p1-action", p1PendingAction: null };
+}
+
+function sameAction(left: Action, right: Action): boolean {
+  if (left.type !== right.type) return false;
+  if (left.type === "vote" && right.type === "vote") return left.direction === right.direction;
+  if (left.type === "moveTile" && right.type === "moveTile") {
+    return left.tileId === right.tileId && left.direction === right.direction;
+  }
+  return false;
+}
+
+function playerForUser(game: Doc<"games">, userId: Id<"users"> | null): 1 | 2 | null {
+  if (!userId || !currentGame(game)) return null;
+  if (game.player1UserId === userId) return 1;
+  if (game.mode === "pvp" && game.player2UserId === userId) return 2;
+  return null;
+}
+
+async function finishAttempt(
+  ctx: MutationCtx,
+  gameId: Id<"games">,
+  game: Doc<"games">,
+  p1Action: Action,
+  p2Action: Action,
+): Promise<void> {
+  const { newState, lockout } = resolve(gameState(game), p1Action, p2Action);
+  const nextAttempt = game.attemptNumber! + 1;
+  await ctx.db.patch(gameId, {
+    pawn: newState.pawn,
+    tiles: newState.tiles,
+    scores: newState.scores,
+    winner: newState.winner,
+    lockouts: newState.lockouts,
+    turnNumber: game.turnNumber + (lockout ? 0 : 1),
+    attemptNumber: nextAttempt,
+    status: newState.winner === null ? "active" : "completed",
+  });
+  if (game.mode === "ai" && newState.winner === null) {
+    await ctx.scheduler.runAfter(0, internal.games.executeAIMove, {
+      gameId,
+      attemptNumber: nextAttempt,
+    });
+  }
+}
+
 export const createGame = mutation({
-  args: {
-    sessionId: v.string(),
-    mode: v.union(v.literal("pvp"), v.literal("ai")),
-  },
-  handler: async (ctx, { sessionId, mode }): Promise<Id<"games">> => {
+  args: { mode: v.union(v.literal("pvp"), v.literal("ai")) },
+  handler: async (ctx, { mode }): Promise<Id<"games">> => {
+    const userId = await getAuthUserId(ctx);
+    if (!userId) throw new Error("Sign in before creating a game");
     const initialState = createInitialState();
-
     const gameId = await ctx.db.insert("games", {
       mode,
-      player1SessionId: sessionId,
-      player2SessionId: mode === "ai" ? "ai" : null,
+      player1UserId: userId,
+      player2UserId: null,
+      player1LastSeen: Date.now(),
       pawn: initialState.pawn,
       tiles: initialState.tiles,
       scores: initialState.scores,
-      winner: initialState.winner,
-      lockouts: initialState.lockouts,
+      winner: null,
+      lockouts: null,
       turnNumber: 0,
+      attemptNumber: 0,
       status: mode === "ai" ? "active" : "waiting_for_p2",
     });
-
-    // If AI mode, trigger AI move for turn 0
     if (mode === "ai") {
-      await ctx.scheduler.runAfter(0, internal.games.executeAIMove, {
-        gameId,
-        turnNumber: 0,
-      });
+      await ctx.scheduler.runAfter(0, internal.games.executeAIMove, { gameId, attemptNumber: 0 });
     }
-
     return gameId;
   },
 });
 
-/**
- * Join a game as Player 2.
- * Can only join if P2 slot is empty and you're not P1.
- */
 export const joinGame = mutation({
-  args: {
-    gameId: v.id("games"),
-    sessionId: v.string(),
-  },
-  handler: async (ctx, { gameId, sessionId }): Promise<{ success: boolean; player: 1 | 2 }> => {
+  args: { gameId: v.id("games") },
+  handler: async (ctx, { gameId }): Promise<1 | 2> => {
+    const userId = await getAuthUserId(ctx);
+    if (!userId) throw new Error("Sign in before joining a game");
     const game = await ctx.db.get(gameId);
-    if (!game) {
-      throw new Error("Game not found");
+    if (!game) throw new Error("Game not found");
+    if (!currentGame(game)) throw new Error("This old game is no longer available");
+    if (game.player1UserId === userId) {
+      console.info("Game join: existing player 1", gameId);
+      return 1;
     }
-
-    // Already Player 1
-    if (game.player1SessionId === sessionId) {
-      return { success: true, player: 1 };
+    if (game.mode !== "pvp") throw new Error("This game is against the AI");
+    if (game.player2UserId === userId) {
+      console.info("Game join: existing player 2", gameId);
+      return 2;
     }
-
-    // Already Player 2
-    if (game.player2SessionId === sessionId) {
-      return { success: true, player: 2 };
-    }
-
-    // P2 slot taken
-    if (game.player2SessionId !== null) {
+    if (game.player2UserId !== null || game.status !== "waiting_for_p2") {
+      console.info("Game join: seat unavailable", gameId);
       throw new Error("Game is full");
     }
-
-    // Claim P2 slot
     await ctx.db.patch(gameId, {
-      player2SessionId: sessionId,
+      player2UserId: userId,
+      player2LastSeen: Date.now(),
       status: "active",
     });
-
-    return { success: true, player: 2 };
+    console.info("Game join: player 2 claimed seat", gameId);
+    return 2;
   },
 });
 
-/**
- * Submit an action for the current turn.
- * If both players have submitted, resolves the turn.
- */
-export const submitAction = mutation({
-  args: {
-    gameId: v.id("games"),
-    sessionId: v.string(),
-    action: v.union(
-      v.object({
-        type: v.literal("vote"),
-        direction: v.union(v.literal("U"), v.literal("D"), v.literal("L"), v.literal("R")),
-      }),
-      v.object({
-        type: v.literal("moveTile"),
-        tileId: v.union(v.literal("A"), v.literal("B"), v.literal("C")),
-        direction: v.union(
-          v.literal("U"),
-          v.literal("D"),
-          v.literal("L"),
-          v.literal("R"),
-          v.literal("UL"),
-          v.literal("UR"),
-          v.literal("DL"),
-          v.literal("DR"),
-        ),
-      }),
-    ),
-  },
-  handler: async (ctx, { gameId, sessionId, action }): Promise<void> => {
+export const heartbeat = mutation({
+  args: { gameId: v.id("games") },
+  handler: async (ctx, { gameId }): Promise<void> => {
+    const userId = await getAuthUserId(ctx);
     const game = await ctx.db.get(gameId);
-    if (!game) {
-      throw new Error("Game not found");
-    }
+    if (!game || !currentGame(game)) return;
+    const player = playerForUser(game, userId);
+    if (player === 1) await ctx.db.patch(gameId, { player1LastSeen: Date.now() });
+    if (player === 2) await ctx.db.patch(gameId, { player2LastSeen: Date.now() });
+  },
+});
 
-    if (game.status !== "active") {
-      throw new Error("Game is not active");
-    }
-
-    if (game.winner !== null) {
-      throw new Error("Game is already over");
-    }
-
-    // Determine which player this is
-    let player: 1 | 2;
-    if (game.player1SessionId === sessionId) {
-      player = 1;
-    } else if (game.player2SessionId === sessionId) {
-      player = 2;
-    } else {
-      throw new Error("Not a player in this game");
-    }
-
-    // Validate action using engine.ts
-    const turnState = gameStateToTurnState(game);
-    const availableActions = getAvailableActionsForPlayer(turnState, player);
-    const isValid = isActionValid(action, availableActions);
-
-    if (!isValid) {
+export const submitAction = mutation({
+  args: { gameId: v.id("games"), action: actionValidator },
+  handler: async (ctx, { gameId, action }): Promise<void> => {
+    const userId = await getAuthUserId(ctx);
+    const game = await ctx.db.get(gameId);
+    if (!game || !currentGame(game)) throw new Error("Game not found");
+    if (game.status !== "active" || game.winner !== null) throw new Error("Game is not active");
+    const player = playerForUser(game, userId);
+    if (!player) throw new Error("Not a player in this game");
+    if (!getAvailableActions(turnState(game), player).some((valid) => sameAction(valid, action))) {
       throw new Error("Invalid action");
     }
 
-    // Check if this player has already submitted for this turn
-    const existingAction = await ctx.db
+    const attemptNumber = game.attemptNumber!;
+    const existing = await ctx.db
       .query("actions")
-      .withIndex("by_game_turn_player", (q) =>
-        q.eq("gameId", gameId).eq("turnNumber", game.turnNumber).eq("player", player),
+      .withIndex("by_game_attempt_player", (q) =>
+        q.eq("gameId", gameId).eq("attemptNumber", attemptNumber).eq("player", player),
       )
       .first();
-
-    // If already submitted, replace it (allows changing mind before opponent submits)
-    if (existingAction) {
-      await ctx.db.delete(existingAction._id);
-    }
-
-    // Store the action
+    if (existing) await ctx.db.delete(existing._id);
     await ctx.db.insert("actions", {
       gameId,
       turnNumber: game.turnNumber,
+      attemptNumber,
       player,
-      action: action as Action,
+      action,
     });
 
-    // Check if both players have now submitted
-    const allActions = await ctx.db
+    const opponent = await ctx.db
       .query("actions")
-      .withIndex("by_game_turn", (q) => q.eq("gameId", gameId).eq("turnNumber", game.turnNumber))
-      .collect();
-
-    const p1Action = allActions.find((a) => a.player === 1);
-    const p2Action = allActions.find((a) => a.player === 2);
-
-    // If both submitted, resolve the turn
-    if (p1Action && p2Action) {
-      const { newState } = resolve(
-        gameStateToTurnState(game).gameState,
-        p1Action.action,
-        p2Action.action,
+      .withIndex("by_game_attempt_player", (q) =>
+        q.eq("gameId", gameId).eq("attemptNumber", attemptNumber).eq("player", player === 1 ? 2 : 1),
+      )
+      .first();
+    if (opponent) {
+      await finishAttempt(
+        ctx,
+        gameId,
+        game,
+        player === 1 ? action : opponent.action,
+        player === 2 ? action : opponent.action,
       );
-
-      const newTurnNumber = game.turnNumber + 1;
-
-      // Update game state
-      await ctx.db.patch(gameId, {
-        pawn: newState.pawn,
-        tiles: newState.tiles,
-        scores: newState.scores,
-        winner: newState.winner,
-        lockouts: newState.lockouts,
-        turnNumber: newTurnNumber,
-        status: newState.winner !== null ? "completed" : "active",
-      });
-
-      // Keep actions as history (no longer deleting)
-
-      // If AI mode and game not over, trigger AI move for next turn
-      if (game.mode === "ai" && newState.winner === null) {
-        await ctx.scheduler.runAfter(0, internal.games.executeAIMove, {
-          gameId,
-          turnNumber: newTurnNumber,
-        });
-      }
     }
   },
 });
 
-/**
- * Reset the game for a rematch.
- * Keeps the same players and game ID.
- */
-export const rematch = mutation({
-  args: {
-    gameId: v.id("games"),
-    sessionId: v.string(),
-  },
-  handler: async (ctx, { gameId, sessionId }): Promise<void> => {
-    const game = await ctx.db.get(gameId);
-    if (!game) {
-      throw new Error("Game not found");
-    }
-
-    // Verify this is a player in the game
-    if (game.player1SessionId !== sessionId && game.player2SessionId !== sessionId) {
-      throw new Error("Not a player in this game");
-    }
-
-    // Delete all actions for this game
-    const actions = await ctx.db
-      .query("actions")
-      .withIndex("by_game", (q) => q.eq("gameId", gameId))
-      .collect();
-
-    for (const action of actions) {
-      await ctx.db.delete(action._id);
-    }
-
-    // Reset game state
-    const initialState = createInitialState();
-    await ctx.db.patch(gameId, {
-      pawn: initialState.pawn,
-      tiles: initialState.tiles,
-      scores: initialState.scores,
-      winner: initialState.winner,
-      lockouts: initialState.lockouts,
-      turnNumber: 0,
-      status: "active",
-    });
-  },
-});
-
-// ============================================================================
-// QUERIES
-// ============================================================================
-
-/**
- * Get a game by ID.
- */
 export const getGame = query({
-  args: {
-    gameId: v.id("games"),
-  },
+  args: { gameId: v.string() },
   handler: async (ctx, { gameId }) => {
-    const game = await ctx.db.get(gameId);
-    return game;
-  },
-});
-
-/**
- * Determine which player you are in a game.
- * Returns 1, 2, or null if you're not a player.
- */
-export const getMyPlayer = query({
-  args: {
-    gameId: v.id("games"),
-    sessionId: v.string(),
-  },
-  handler: async (ctx, { gameId, sessionId }): Promise<1 | 2 | null> => {
-    const game = await ctx.db.get(gameId);
+    const id = ctx.db.normalizeId("games", gameId);
+    if (!id) return null;
+    const game = await ctx.db.get(id);
     if (!game) return null;
-
-    if (game.player1SessionId === sessionId) return 1;
-    if (game.player2SessionId === sessionId) return 2;
-    return null;
-  },
-});
-
-/**
- * Check if the opponent has submitted their action for the current turn.
- * Used to show "waiting for opponent" indicator.
- */
-export const hasOpponentSubmitted = query({
-  args: {
-    gameId: v.id("games"),
-    sessionId: v.string(),
-  },
-  handler: async (ctx, { gameId, sessionId }): Promise<boolean> => {
-    const game = await ctx.db.get(gameId);
-    if (!game) return false;
-
-    // Determine which player you are
-    let myPlayer: 1 | 2;
-    if (game.player1SessionId === sessionId) {
-      myPlayer = 1;
-    } else if (game.player2SessionId === sessionId) {
-      myPlayer = 2;
-    } else {
-      return false;
-    }
-
-    const opponentPlayer = myPlayer === 1 ? 2 : 1;
-
-    // Check if opponent has submitted for current turn
-    const opponentAction = await ctx.db
-      .query("actions")
-      .withIndex("by_game_turn_player", (q) =>
-        q.eq("gameId", gameId).eq("turnNumber", game.turnNumber).eq("player", opponentPlayer),
-      )
-      .first();
-
-    return opponentAction !== null;
-  },
-});
-
-/**
- * Check if you have submitted your action for the current turn.
- */
-export const haveISubmitted = query({
-  args: {
-    gameId: v.id("games"),
-    sessionId: v.string(),
-  },
-  handler: async (ctx, { gameId, sessionId }): Promise<boolean> => {
-    const game = await ctx.db.get(gameId);
-    if (!game) return false;
-
-    // Determine which player you are
-    let myPlayer: 1 | 2;
-    if (game.player1SessionId === sessionId) {
-      myPlayer = 1;
-    } else if (game.player2SessionId === sessionId) {
-      myPlayer = 2;
-    } else {
-      return false;
-    }
-
-    // Check if I have submitted for current turn
-    const myAction = await ctx.db
-      .query("actions")
-      .withIndex("by_game_turn_player", (q) =>
-        q.eq("gameId", gameId).eq("turnNumber", game.turnNumber).eq("player", myPlayer),
-      )
-      .first();
-
-    return myAction !== null;
-  },
-});
-
-// ============================================================================
-// HELPERS
-// ============================================================================
-
-/**
- * Convert Convex game document to TurnState for validation.
- *
- * TODO: Tech debt - Remove after localStorage migration is complete.
- * TurnState is a localStorage abstraction for sequential turns (P1 then P2).
- * Convex uses simultaneous submission model and doesn't need phase/p1PendingAction.
- * After migration, refactor validation to work directly on GameState.
- */
-function gameStateToTurnState(game: {
-  pawn: { x: number; y: number };
-  tiles: Array<{
-    id: "A" | "B" | "C";
-    player: 1 | 2;
-    position: { x: number; y: number };
-    scored: boolean;
-  }>;
-  scores: { 1: number; 2: number };
-  winner: 1 | 2 | null;
-  lockouts: GameState["lockouts"];
-}): TurnState {
-  return {
-    gameState: {
+    return {
+      _id: game._id,
+      mode: game.mode,
       pawn: game.pawn,
       tiles: game.tiles,
-      scores: game.scores,
+      scores: game.scores as GameState["scores"],
       winner: game.winner,
-      lockouts: game.lockouts,
-    },
-    // Phase is unused in Convex - both players submit simultaneously
-    phase: "p1-action",
-    p1PendingAction: null,
-  };
-}
-
-/**
- * Get available actions for a player using engine.ts logic.
- *
- * TODO: Tech debt - Remove wrapper after localStorage migration.
- * After migration, call getAvailableActions directly with GameState.
- */
-function getAvailableActionsForPlayer(turnState: TurnState, player: 1 | 2): Action[] {
-  return getAvailableActions(turnState, player);
-}
-
-/**
- * Check if an action is valid.
- */
-function isActionValid(action: Action, availableActions: Action[]): boolean {
-  return availableActions.some((a) => {
-    if (a.type !== action.type) return false;
-
-    if (a.type === "vote" && action.type === "vote") {
-      return a.direction === action.direction;
-    }
-
-    if (a.type === "moveTile" && action.type === "moveTile") {
-      return a.tileId === action.tileId && a.direction === action.direction;
-    }
-
-    return false;
-  });
-}
-
-// ============================================================================
-// AI PLAYER
-// ============================================================================
-
-/**
- * Execute an AI move for Player 2.
- * This is triggered automatically when a turn starts in AI mode.
- */
-export const executeAIMove = internalAction({
-  args: {
-    gameId: v.id("games"),
-    turnNumber: v.number(),
+      lockouts: game.lockouts as GameState["lockouts"],
+      turnNumber: game.turnNumber,
+      attemptNumber: game.attemptNumber ?? null,
+      status: currentGame(game) ? game.status : "retired",
+      player2Joined: game.mode === "ai" || game.player2UserId != null,
+      player1LastSeen: game.player1LastSeen ?? null,
+      player2LastSeen: game.player2LastSeen ?? null,
+    };
   },
-  handler: async (ctx, { gameId, turnNumber }) => {
-    // Get current game state by running a mutation
-    const game = await ctx.runMutation(internal.games.getGameForAI, { gameId });
+});
 
-    if (!game) {
-      console.error("AI: Game not found:", gameId);
-      return;
-    }
+export const getMyPlayer = query({
+  args: { gameId: v.id("games") },
+  handler: async (ctx, { gameId }): Promise<1 | 2 | null> => {
+    const game = await ctx.db.get(gameId);
+    return game ? playerForUser(game, await getAuthUserId(ctx)) : null;
+  },
+});
 
-    // Verify this is still the correct turn
-    if (game.turnNumber !== turnNumber) {
-      console.log("AI: Turn already resolved, skipping");
-      return;
-    }
+export const hasOpponentSubmitted = query({
+  args: { gameId: v.id("games") },
+  handler: async (ctx, { gameId }): Promise<boolean> => {
+    const game = await ctx.db.get(gameId);
+    if (!game || !currentGame(game)) return false;
+    const player = playerForUser(game, await getAuthUserId(ctx));
+    if (!player) return false;
+    return (
+      (await ctx.db
+        .query("actions")
+        .withIndex("by_game_attempt_player", (q) =>
+          q.eq("gameId", gameId).eq("attemptNumber", game.attemptNumber).eq("player", player === 1 ? 2 : 1),
+        )
+        .first()) !== null
+    );
+  },
+});
 
-    // Verify game is still active
-    if (game.winner !== null) {
-      console.log("AI: Game already over, skipping");
-      return;
-    }
+export const haveISubmitted = query({
+  args: { gameId: v.id("games") },
+  handler: async (ctx, { gameId }): Promise<boolean> => {
+    const game = await ctx.db.get(gameId);
+    if (!game || !currentGame(game)) return false;
+    const player = playerForUser(game, await getAuthUserId(ctx));
+    if (!player) return false;
+    return (
+      (await ctx.db
+        .query("actions")
+        .withIndex("by_game_attempt_player", (q) =>
+          q.eq("gameId", gameId).eq("attemptNumber", game.attemptNumber).eq("player", player),
+        )
+        .first()) !== null
+    );
+  },
+});
 
-    // Get game history
-    const history = await ctx.runMutation(internal.games.getGameHistory, { gameId });
+export const executeAIMove = internalAction({
+  args: { gameId: v.id("games"), attemptNumber: v.number() },
+  handler: async (ctx, { gameId, attemptNumber }): Promise<void> => {
+    const game = await ctx.runQuery(internal.games.getGameForAI, { gameId });
+    if (
+      !game ||
+      !currentGame(game) ||
+      game.mode !== "ai" ||
+      game.status !== "active" ||
+      game.attemptNumber !== attemptNumber
+    ) return;
 
-    // Generate AI move
+    const history = await ctx.runQuery(internal.games.getGameHistory, { gameId });
     const { generateAIMove } = await import("~/lib/ai-player");
-    const turnState = gameStateToTurnState(game);
-
+    const state = turnState(game);
+    let action: Action;
     try {
-      const aiMove = await generateAIMove(turnState, history, gameId);
-
-      // Submit AI action
-      await ctx.runMutation(internal.games.submitAIAction, {
-        gameId,
-        turnNumber,
-        action: aiMove,
-      });
+      action = await generateAIMove(state, history, gameId);
     } catch (error) {
       console.error("AI move generation failed:", error);
-
-      // Fallback: submit random valid move
-      const availableActions = getAvailableActions(turnState, 2);
-      if (availableActions.length > 0) {
-        const randomAction = availableActions[Math.floor(Math.random() * availableActions.length)];
-        await ctx.runMutation(internal.games.submitAIAction, {
-          gameId,
-          turnNumber,
-          action: randomAction,
-        });
-      }
+      const available = getAvailableActions(state, 2);
+      if (available.length === 0) return;
+      action = available[Math.floor(Math.random() * available.length)];
     }
+    await ctx.runMutation(internal.games.submitAIAction, { gameId, attemptNumber, action });
   },
 });
 
-/**
- * Internal query to get game state for AI processing.
- */
-export const getGameForAI = internalMutation({
-  args: {
-    gameId: v.id("games"),
-  },
-  handler: async (ctx, { gameId }) => {
-    return await ctx.db.get(gameId);
-  },
+export const getGameForAI = internalQuery({
+  args: { gameId: v.id("games") },
+  handler: async (ctx, { gameId }) => await ctx.db.get(gameId),
 });
 
-/**
- * Internal query to get game history for AI processing.
- */
-export const getGameHistory = internalMutation({
-  args: {
-    gameId: v.id("games"),
-  },
+export const getGameHistory = internalQuery({
+  args: { gameId: v.id("games") },
   handler: async (ctx, { gameId }) => {
-    const game = await ctx.db.get(gameId);
-    if (!game) return [];
-
     const actions = await ctx.db
       .query("actions")
       .withIndex("by_game", (q) => q.eq("gameId", gameId))
       .collect();
-
-    // Group by turn number
-    const turnMap = new Map<number, { p1?: Action; p2?: Action }>();
+    const attempts = new Map<number, { p1?: Action; p2?: Action }>();
     for (const action of actions) {
-      if (!turnMap.has(action.turnNumber)) {
-        turnMap.set(action.turnNumber, {});
-      }
-      const turn = turnMap.get(action.turnNumber)!;
-      if (action.player === 1) {
-        turn.p1 = action.action;
-      } else {
-        turn.p2 = action.action;
-      }
+      if (action.attemptNumber === undefined) continue;
+      const attempt = attempts.get(action.attemptNumber) ?? {};
+      if (action.player === 1) attempt.p1 = action.action;
+      else attempt.p2 = action.action;
+      attempts.set(action.attemptNumber, attempt);
     }
-
-    // Build history by replaying game from initial state
-    let currentState = createInitialState();
-    const history = [];
-
-    for (const [turnNumber, turn] of Array.from(turnMap.entries()).sort(([a], [b]) => a - b)) {
-      if (!turn.p1 || !turn.p2) continue; // Skip incomplete turns
-
-      const result = resolve(currentState, turn.p1, turn.p2);
-
-      // Determine outcome
-      let outcome: string;
-      if (result.lockout) {
-        outcome = "LOCKOUT";
-      } else {
-        const newState = result.newState;
-        const scoredTile = newState.tiles.find(
-          (t) =>
-            t.scored &&
-            !currentState.tiles.find(
-              (oldT: Tile) => oldT.id === t.id && oldT.player === t.player && oldT.scored,
-            ),
-        );
-
-        if (scoredTile) {
-          outcome = `pawn (${newState.pawn.x},${newState.pawn.y}), ${scoredTile.player === 1 ? "OPP" : "YOU"} SCORED ${scoredTile.id}`;
-        } else {
-          outcome = `pawn (${newState.pawn.x},${newState.pawn.y})`;
-        }
-
-        currentState = newState;
-      }
-
-      history.push({
-        turnNumber,
-        p1Action: turn.p1,
-        p2Action: turn.p2,
-        outcome,
-      });
+    let state = createInitialState();
+    let turnNumber = 0;
+    const history: Array<{
+      turnNumber: number;
+      p1Action: Action;
+      p2Action: Action;
+      outcome: string;
+    }> = [];
+    for (const [, attempt] of [...attempts].sort(([a], [b]) => a - b)) {
+      if (!attempt.p1 || !attempt.p2) continue;
+      const previous = state;
+      const result = resolve(previous, attempt.p1, attempt.p2);
+      state = result.newState;
+      const scoredTile = state.tiles.find(
+        (tile) =>
+          tile.scored &&
+          !previous.tiles.find(
+            (oldTile: Tile) => oldTile.id === tile.id && oldTile.player === tile.player && oldTile.scored,
+          ),
+      );
+      const outcome = result.lockout
+        ? "LOCKOUT"
+        : scoredTile
+          ? `pawn (${state.pawn.x},${state.pawn.y}), ${scoredTile.player === 1 ? "OPP" : "YOU"} SCORED ${scoredTile.id}`
+          : `pawn (${state.pawn.x},${state.pawn.y})`;
+      history.push({ turnNumber, p1Action: attempt.p1, p2Action: attempt.p2, outcome });
+      if (!result.lockout) turnNumber++;
     }
-
     return history;
   },
 });
 
-/**
- * Internal mutation to submit an AI action.
- * Similar to submitAction but bypasses session validation.
- */
 export const submitAIAction = internalMutation({
-  args: {
-    gameId: v.id("games"),
-    turnNumber: v.number(),
-    action: v.union(
-      v.object({
-        type: v.literal("vote"),
-        direction: v.union(v.literal("U"), v.literal("D"), v.literal("L"), v.literal("R")),
-      }),
-      v.object({
-        type: v.literal("moveTile"),
-        tileId: v.union(v.literal("A"), v.literal("B"), v.literal("C")),
-        direction: v.union(
-          v.literal("U"),
-          v.literal("D"),
-          v.literal("L"),
-          v.literal("R"),
-          v.literal("UL"),
-          v.literal("UR"),
-          v.literal("DL"),
-          v.literal("DR"),
-        ),
-      }),
-    ),
-  },
-  handler: async (ctx, { gameId, turnNumber, action }) => {
+  args: { gameId: v.id("games"), attemptNumber: v.number(), action: actionValidator },
+  handler: async (ctx, { gameId, attemptNumber, action }): Promise<void> => {
     const game = await ctx.db.get(gameId);
-    if (!game) {
-      throw new Error("Game not found");
+    if (
+      !game ||
+      !currentGame(game) ||
+      game.mode !== "ai" ||
+      game.status !== "active" ||
+      game.attemptNumber !== attemptNumber
+    ) return;
+    if (!getAvailableActions(turnState(game), 2).some((valid) => sameAction(valid, action))) {
+      throw new Error("AI action is no longer valid");
     }
-
-    // Verify turn number matches
-    if (game.turnNumber !== turnNumber) {
-      console.log("AI: Turn number mismatch, skipping submission");
-      return;
-    }
-
-    // Check if AI (player 2) already submitted for this turn
-    const existingAction = await ctx.db
+    const existing = await ctx.db
       .query("actions")
-      .withIndex("by_game_turn_player", (q) =>
-        q.eq("gameId", gameId).eq("turnNumber", turnNumber).eq("player", 2),
+      .withIndex("by_game_attempt_player", (q) =>
+        q.eq("gameId", gameId).eq("attemptNumber", attemptNumber).eq("player", 2),
       )
       .first();
-
-    if (existingAction) {
-      console.log("AI: Already submitted for this turn, skipping");
-      return;
-    }
-
-    // Store the AI action
+    if (existing) return;
     await ctx.db.insert("actions", {
       gameId,
-      turnNumber,
+      turnNumber: game.turnNumber,
+      attemptNumber,
       player: 2,
-      action: action as Action,
+      action,
     });
-
-    // Check if both players have now submitted
-    const p1Action = await ctx.db
+    const p1 = await ctx.db
       .query("actions")
-      .withIndex("by_game_turn_player", (q) =>
-        q.eq("gameId", gameId).eq("turnNumber", turnNumber).eq("player", 1),
+      .withIndex("by_game_attempt_player", (q) =>
+        q.eq("gameId", gameId).eq("attemptNumber", attemptNumber).eq("player", 1),
       )
       .first();
-
-    // If both submitted, resolve the turn
-    if (p1Action) {
-      const { newState } = resolve(
-        gameStateToTurnState(game).gameState,
-        p1Action.action,
-        action as Action,
-      );
-
-      const newTurnNumber = turnNumber + 1;
-
-      // Update game state
-      await ctx.db.patch(gameId, {
-        pawn: newState.pawn,
-        tiles: newState.tiles,
-        scores: newState.scores,
-        winner: newState.winner,
-        lockouts: newState.lockouts,
-        turnNumber: newTurnNumber,
-        status: newState.winner !== null ? "completed" : "active",
-      });
-
-      // Keep actions as history (no longer deleting)
-
-      // If game not over, trigger AI move for next turn
-      if (newState.winner === null) {
-        await ctx.scheduler.runAfter(0, internal.games.executeAIMove, {
-          gameId,
-          turnNumber: newTurnNumber,
-        });
-      }
-    }
+    if (p1) await finishAttempt(ctx, gameId, game, p1.action, action);
   },
 });

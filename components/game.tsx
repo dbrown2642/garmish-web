@@ -1,13 +1,11 @@
 "use client";
 
-import { useMutation, useQuery } from "convex/react";
-import { useEffect, useMemo, useState } from "react";
+import { useConvexConnectionState, useMutation, useQuery } from "convex/react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { twJoin, twMerge } from "tailwind-merge";
 import { api } from "~/convex/_generated/api";
-import type { Id } from "~/convex/_generated/dataModel";
 import type { Action, GameState, TileId } from "~/lib/engine";
 import { getAvailableActions } from "~/lib/engine";
-import { getOrCreateSessionId } from "~/lib/session";
 import { Board } from "./board";
 import { NewGameButton } from "./new-game";
 
@@ -16,27 +14,69 @@ type GameProps = {
 };
 
 export function Game({ gameId }: GameProps) {
-  const sessionId = getOrCreateSessionId();
-  const convexGameId = gameId as Id<"games">;
-
-  // Convex queries
-  const game = useQuery(api.games.getGame, { gameId: convexGameId });
-  const myPlayer = useQuery(api.games.getMyPlayer, { gameId: convexGameId, sessionId });
-  const opponentSubmitted = useQuery(api.games.hasOpponentSubmitted, {
-    gameId: convexGameId,
-    sessionId,
-  });
-  const iSubmitted = useQuery(api.games.haveISubmitted, { gameId: convexGameId, sessionId });
+  const connection = useConvexConnectionState();
+  const game = useQuery(api.games.getGame, { gameId });
+  const convexGameId = game?._id;
+  const playerQuery = convexGameId ? { gameId: convexGameId } : "skip";
+  const myPlayer = useQuery(api.games.getMyPlayer, playerQuery);
+  const opponentSubmitted = useQuery(api.games.hasOpponentSubmitted, playerQuery);
+  const iSubmitted = useQuery(api.games.haveISubmitted, playerQuery);
 
   // Convex mutations
   const joinGame = useMutation(api.games.joinGame);
   const submitActionMutation = useMutation(api.games.submitAction);
-  const rematch = useMutation(api.games.rematch);
+  const heartbeat = useMutation(api.games.heartbeat);
 
   // Local UI state
-  const [selectedPiece, setSelectedPiece] = useState<"pawn" | TileId | null>(null);
-  const [pendingAction, setPendingAction] = useState<Action | null>(null);
-  const [hasJoined, setHasJoined] = useState(false);
+  const [choice, setChoice] = useState<{
+    attempt: number | null;
+    selectedPiece: "pawn" | TileId | null;
+    pendingAction: Action | null;
+  }>({ attempt: null, selectedPiece: null, pendingAction: null });
+  const selectedPiece = choice.attempt === game?.attemptNumber ? choice.selectedPiece : null;
+  const pendingAction = choice.attempt === game?.attemptNumber ? choice.pendingAction : null;
+  const setSelectedPiece = (piece: "pawn" | TileId | null) =>
+    setChoice((current) => ({ ...current, attempt: game?.attemptNumber ?? null, selectedPiece: piece }));
+  const setPendingAction = (action: Action | null) =>
+    setChoice((current) => ({ ...current, attempt: game?.attemptNumber ?? null, pendingAction: action }));
+  const [joinState, setJoinState] = useState<"idle" | "joining" | "joined" | "failed">("idle");
+  const [joinError, setJoinError] = useState<string | null>(null);
+  const [now, setNow] = useState(() => Date.now());
+  const wasConnected = useRef(false);
+
+  useEffect(() => {
+    if (wasConnected.current && !connection.isWebSocketConnected) {
+      console.warn("Game connection lost", { gameId });
+    }
+    if (connection.isWebSocketConnected) wasConnected.current = true;
+  }, [connection.isWebSocketConnected, gameId]);
+
+  useEffect(() => {
+    const interval = window.setInterval(() => setNow(Date.now()), 5000);
+    return () => window.clearInterval(interval);
+  }, []);
+
+  useEffect(() => {
+    if (joinState !== "joined" || myPlayer !== null) return;
+    const timeout = window.setTimeout(() => {
+      setJoinState("failed");
+      setJoinError("Your seat was claimed, but the game has not updated. Check your connection and retry.");
+    }, 10000);
+    return () => window.clearTimeout(timeout);
+  }, [joinState, myPlayer]);
+
+  useEffect(() => {
+    if (!convexGameId || !myPlayer || !connection.isWebSocketConnected) return;
+    void heartbeat({ gameId: convexGameId }).catch((error) =>
+      console.error("Presence update failed:", error),
+    );
+    const interval = window.setInterval(() => {
+      void heartbeat({ gameId: convexGameId }).catch((error) =>
+        console.error("Presence update failed:", error),
+      );
+    }, 15000);
+    return () => window.clearInterval(interval);
+  }, [convexGameId, myPlayer, connection.isWebSocketConnected, heartbeat]);
 
   // Convert Convex game to GameState (or null if loading)
   const gameState: GameState | null = useMemo(() => {
@@ -71,26 +111,68 @@ export function Game({ gameId }: GameProps) {
     );
   }, [selectedPiece, myPlayer, iSubmitted, gameState]);
 
-  // Auto-join as P2 if not in game yet
-  useEffect(() => {
-    if (game && myPlayer === null && !hasJoined && game.status === "waiting_for_p2") {
-      joinGame({ gameId: convexGameId, sessionId })
-        .then(() => setHasJoined(true))
-        .catch((err) => console.error("Failed to join game:", err));
+  const handleJoin = async () => {
+    if (!convexGameId || joinState === "joining" || !connection.isWebSocketConnected) return;
+    setJoinState("joining");
+    setJoinError(null);
+    try {
+      await joinGame({ gameId: convexGameId });
+      setJoinState("joined");
+    } catch (error) {
+      console.warn("Game join failed", { gameId, error });
+      setJoinState("failed");
+      setJoinError(error instanceof Error ? error.message : "Could not join the game");
     }
-  }, [game, myPlayer, hasJoined, convexGameId, sessionId, joinGame]);
+  };
 
-  // Loading state
-  if (!game || myPlayer === null || myPlayer === undefined || !gameState) {
+  if (game === undefined) {
     return (
       <div className="flex flex-col items-center">
-        <p className="text-sm uppercase">Loading game...</p>
+        <p className="text-sm uppercase">
+          {connection.isWebSocketConnected ? "Loading game..." : "Connecting to game service..."}
+        </p>
+      </div>
+    );
+  }
+
+  if (game === null) return <p className="text-center">Game not found. Check the link.</p>;
+  if (game.status === "retired") {
+    return <p className="text-center">This older game has ended. Start a new game to play.</p>;
+  }
+  if (myPlayer === undefined) return <p className="text-center">Loading game...</p>;
+  if (!gameState) return <p className="text-center">Loading game...</p>;
+
+  if (myPlayer === null) {
+    if (joinState === "joining" || joinState === "joined") {
+      return <p className="text-center">Joining game...</p>;
+    }
+    if ((game.status !== "waiting_for_p2" && joinState !== "failed") || game.mode !== "pvp") {
+      return (
+        <p className="max-w-sm text-center">
+          This game is full. If you joined from another browser, return to that browser to play.
+        </p>
+      );
+    }
+    return (
+      <div className="flex flex-col items-center gap-3">
+        <p>{joinState === "failed" ? "Could not confirm your seat." : "Player 2 seat is available."}</p>
+        <button
+          className="border px-3 py-1 uppercase disabled:opacity-50"
+          onClick={handleJoin}
+          disabled={!connection.isWebSocketConnected}
+        >
+          {joinState === "failed" ? "Retry join" : "Join game"}
+        </button>
+        {!connection.isWebSocketConnected && <p role="status">Reconnecting to game service...</p>}
+        {joinError && <p role="alert" className="max-w-sm text-center text-sm">{joinError}</p>}
       </div>
     );
   }
 
   // After the check above, myPlayer is now guaranteed to be 1 | 2
   const currentPlayer = myPlayer;
+  const opponentLastSeen = currentPlayer === 1 ? game.player2LastSeen : game.player1LastSeen;
+  const opponentOnline = opponentLastSeen !== null && now - opponentLastSeen < 35000;
 
   const handlePieceSelect = (piece: "pawn" | TileId) => {
     if (pendingAction || iSubmitted) return;
@@ -104,12 +186,11 @@ export function Game({ gameId }: GameProps) {
   };
 
   const handleConfirm = async () => {
-    if (!pendingAction) return;
+    if (!pendingAction || !connection.isWebSocketConnected) return;
 
     try {
       await submitActionMutation({
-        gameId: convexGameId,
-        sessionId,
+        gameId: convexGameId!,
         action: pendingAction,
       });
       setPendingAction(null);
@@ -125,20 +206,13 @@ export function Game({ gameId }: GameProps) {
     setSelectedPiece(null);
   };
 
-  const handleRematch = async () => {
-    try {
-      await rematch({ gameId: convexGameId, sessionId });
-    } catch (err) {
-      console.error("Failed to rematch:", err);
-    }
-  };
-
   // Waiting for P2
   if (game.status === "waiting_for_p2") {
     return (
       <div className="flex flex-col items-center gap-4">
         <p className="text-sm uppercase">Waiting for Player 2 to join...</p>
         <p className="text-xs">Share this URL with your opponent</p>
+        {!connection.isWebSocketConnected && <p role="status">Reconnecting to game service...</p>}
       </div>
     );
   }
@@ -155,6 +229,9 @@ export function Game({ gameId }: GameProps) {
 
   return (
     <div className="flex w-full flex-col items-center">
+      {!connection.isWebSocketConnected && (
+        <p role="status" className="mb-3 text-sm">Connection lost. Reconnecting...</p>
+      )}
       {/* Status indicators */}
       <div
         className={twJoin(
@@ -164,6 +241,12 @@ export function Game({ gameId }: GameProps) {
       >
         You are Player {currentPlayer}
       </div>
+
+      {game.mode === "pvp" && (
+        <p className="mb-3 text-sm" role="status">
+          Opponent joined · {opponentOnline ? "online" : "offline"}
+        </p>
+      )}
 
       <div className="mb-6 w-md max-w-full">
         <Board
@@ -209,7 +292,7 @@ export function Game({ gameId }: GameProps) {
           {pendingAction && !iSubmitted && (
             <button
               onClick={handleConfirm}
-              disabled={!pendingAction}
+              disabled={!pendingAction || !connection.isWebSocketConnected}
               className={twMerge(
                 "text-background cursor-pointer px-2 py-0.5 text-2xl",
                 currentPlayer === 1

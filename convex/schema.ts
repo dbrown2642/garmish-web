@@ -1,14 +1,21 @@
 import { defineSchema, defineTable } from "convex/server";
 import { v } from "convex/values";
+import { authTables } from "@convex-dev/auth/server";
 
 export default defineSchema({
+  ...authTables,
   games: defineTable({
     // Game mode
     mode: v.union(v.literal("pvp"), v.literal("ai")),
 
     // Player identity
-    player1SessionId: v.string(),
-    player2SessionId: v.union(v.string(), v.null()),
+    // Old games remain schema-valid but are retired by the new game API.
+    player1SessionId: v.optional(v.string()),
+    player2SessionId: v.optional(v.union(v.string(), v.null())),
+    player1UserId: v.optional(v.id("users")),
+    player2UserId: v.optional(v.union(v.id("users"), v.null())),
+    player1LastSeen: v.optional(v.number()),
+    player2LastSeen: v.optional(v.number()),
 
     // Game state - pawn position
     pawn: v.object({
@@ -46,6 +53,7 @@ export default defineSchema({
 
     // Turn tracking
     turnNumber: v.number(),
+    attemptNumber: v.optional(v.number()),
 
     // Status
     status: v.union(v.literal("waiting_for_p2"), v.literal("active"), v.literal("completed")),
@@ -54,6 +62,7 @@ export default defineSchema({
   actions: defineTable({
     gameId: v.id("games"),
     turnNumber: v.number(),
+    attemptNumber: v.optional(v.number()),
     player: v.union(v.literal(1), v.literal(2)),
     action: v.union(
       v.object({
@@ -78,5 +87,7 @@ export default defineSchema({
   })
     .index("by_game", ["gameId"])
     .index("by_game_turn", ["gameId", "turnNumber"])
-    .index("by_game_turn_player", ["gameId", "turnNumber", "player"]),
+    .index("by_game_turn_player", ["gameId", "turnNumber", "player"])
+    .index("by_game_attempt", ["gameId", "attemptNumber"])
+    .index("by_game_attempt_player", ["gameId", "attemptNumber", "player"]),
 });
