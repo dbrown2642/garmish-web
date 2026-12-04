@@ -43,3 +43,6 @@ next-env.d.ts
 # local ai
 status.*
 .claude
+
+# licensed fonts (fetched from Vercel Blob at build time)
+/public/font/BerkeleyMono-*

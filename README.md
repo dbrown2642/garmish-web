@@ -11,6 +11,8 @@ A two-player 5×5 board game built with Next.js, Convex, and anonymous Convex Au
 
 `pnpm exec convex dev` regenerates `convex/_generated/` after Convex functions change. Production deployment needs the same two auth environment variables before the new code is deployed. Existing games created with browser-supplied session IDs are displayed as retired; new games use authenticated anonymous identities.
 
+The UI uses Berkeley Mono, a licensed font that is not included in this repository. `pnpm build` runs `scripts/fetch-fonts.mjs`, which downloads it from a private Vercel Blob store when `BLOB_READ_WRITE_TOKEN` is set. Without the token, the UI falls back to the system monospace font.
+
 ## Checks
 
 - `pnpm test` runs backend game-flow tests in `convex-test`.
