@@ -1,0 +1,30 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 760 760" width="380" height="380" role="img" aria-label="Garmish board in its starting position">
+<rect width="760" height="760" fill="#fdf4d8"/>
+<rect x="64" y="64" width="120" height="120" fill="#dbc58e"/>
+<rect x="192" y="64" width="120" height="120" fill="#dbc58e"/>
+<rect x="320" y="64" width="120" height="120" fill="#dbc58e"/>
+<rect x="448" y="64" width="120" height="120" fill="#5124d7"/>
+<rect x="576" y="64" width="120" height="120" fill="#dbc58e"/>
+<rect x="64" y="192" width="120" height="120" fill="#cd2f21"/>
+<rect x="192" y="192" width="120" height="120" fill="#dbc58e"/>
+<rect x="320" y="192" width="120" height="120" fill="#dbc58e"/>
+<rect x="448" y="192" width="120" height="120" fill="#dbc58e"/>
+<rect x="576" y="192" width="120" height="120" fill="#cd2f21"/>
+<rect x="64" y="320" width="120" height="120" fill="#dbc58e"/>
+<rect x="192" y="320" width="120" height="120" fill="#dbc58e"/>
+<rect x="320" y="320" width="120" height="120" fill="#dbc58e"/>
+<rect x="448" y="320" width="120" height="120" fill="#dbc58e"/>
+<rect x="576" y="320" width="120" height="120" fill="#dbc58e"/>
+<rect x="64" y="448" width="120" height="120" fill="#5124d7"/>
+<rect x="192" y="448" width="120" height="120" fill="#dbc58e"/>
+<rect x="320" y="448" width="120" height="120" fill="#dbc58e"/>
+<rect x="448" y="448" width="120" height="120" fill="#dbc58e"/>
+<rect x="576" y="448" width="120" height="120" fill="#5124d7"/>
+<rect x="64" y="576" width="120" height="120" fill="#dbc58e"/>
+<rect x="192" y="576" width="120" height="120" fill="#cd2f21"/>
+<rect x="320" y="576" width="120" height="120" fill="#dbc58e"/>
+<rect x="448" y="576" width="120" height="120" fill="#dbc58e"/>
+<rect x="576" y="576" width="120" height="120" fill="#dbc58e"/>
+<circle cx="380.0" cy="380.0" r="28.8" fill="#fdf4d8"/>
+<circle cx="380.0" cy="380.0" r="19.2" fill="#171717"/>
+</svg>
