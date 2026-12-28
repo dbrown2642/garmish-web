@@ -5,6 +5,7 @@ import { Cell } from "./cell";
 
 type BoardProps = {
   state: GameState;
+  disabled: boolean;
   currentPlayer: Player;
   availableActions: Action[];
   selectedPiece: "pawn" | TileId | null;
@@ -16,6 +17,7 @@ type BoardProps = {
 
 export function Board({
   state,
+  disabled,
   currentPlayer,
   availableActions,
   selectedPiece,
@@ -56,9 +58,13 @@ export function Board({
       const validAction = validPositionsMap.get(posKey) || null;
       const isValidDestination = validAction !== null;
 
-      const canSelectPawn = isPawn && selectedPiece === null && !pendingAction;
+      const canSelectPawn = !disabled && isPawn && selectedPiece === null && !pendingAction;
       const canSelectTile =
-        !!tile && tile.player === currentPlayer && selectedPiece === null && !pendingAction;
+        !disabled &&
+        !!tile &&
+        tile.player === currentPlayer &&
+        selectedPiece === null &&
+        !pendingAction;
 
       const isSelected =
         (selectedPiece === "pawn" && isPawn) ||
@@ -86,12 +92,10 @@ export function Board({
       cells.push(
         <Cell
           key={`${x}-${y}`}
-          position={pos}
           piece={{ isPawn, tile }}
           state={{ isDeadCell, isSelected, isPendingDestination }}
           interaction={{
             isValidDestination,
-            validAction,
             canSelectPawn,
             canSelectTile,
             onClick: handleClick,

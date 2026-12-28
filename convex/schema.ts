@@ -1,6 +1,32 @@
+import { authTables } from "@convex-dev/auth/server";
 import { defineSchema, defineTable } from "convex/server";
 import { v } from "convex/values";
-import { authTables } from "@convex-dev/auth/server";
+
+const cardinal = v.union(v.literal("U"), v.literal("D"), v.literal("L"), v.literal("R"));
+const direction = v.union(
+  cardinal,
+  v.literal("UL"),
+  v.literal("UR"),
+  v.literal("DL"),
+  v.literal("DR"),
+);
+const tileId = v.union(v.literal("A"), v.literal("B"), v.literal("C"));
+const position = v.object({ x: v.number(), y: v.number() });
+const player = v.union(v.literal(1), v.literal(2));
+const lockouts = v.object({
+  pawn: v.array(cardinal),
+  tiles: v.object({ A: v.array(direction), B: v.array(direction), C: v.array(direction) }),
+});
+export const actionValidator = v.union(
+  v.object({ type: v.literal("vote"), direction: cardinal }),
+  v.object({ type: v.literal("moveTile"), tileId, direction }),
+);
+export const aiPlanValidator = v.object({
+  goal: v.union(v.literal("attack"), v.literal("defend"), v.literal("reposition")),
+  targetTile: v.union(tileId, v.null()),
+  opponentStyle: v.union(v.literal("votes"), v.literal("tiles"), v.literal("mixed")),
+  createdTurn: v.number(),
+});
 
 export default defineSchema({
   ...authTables,
@@ -17,51 +43,15 @@ export default defineSchema({
     player1LastSeen: v.optional(v.number()),
     player2LastSeen: v.optional(v.number()),
 
-    // Game state - pawn position
-    pawn: v.object({
-      x: v.number(),
-      y: v.number(),
-    }),
-
-    // Game state - tiles
-    tiles: v.array(
-      v.object({
-        id: v.union(v.literal("A"), v.literal("B"), v.literal("C")),
-        player: v.union(v.literal(1), v.literal(2)),
-        position: v.object({
-          x: v.number(),
-          y: v.number(),
-        }),
-        scored: v.boolean(),
-      }),
-    ),
-
-    // Game state - scores
-    // TODO: Tech debt - Use v.array() after migration: [p1Score, p2Score]
-    // Convex doesn't allow numeric keys in v.object(), so using v.any()
-    // Runtime type is { 1: number, 2: number }
-    scores: v.any(),
-
-    // Game state - winner
-    winner: v.union(v.literal(1), v.literal(2), v.null()),
-
-    // Game state - lockouts
-    // TODO: Tech debt - Use v.array() after migration: [p1Lockouts, p2Lockouts]
-    // Convex doesn't allow numeric keys in v.object(), so using v.any()
-    // Runtime type is PlayerLockouts | null from engine.ts
-    lockouts: v.any(),
-
-    // Turn tracking
+    pawn: position,
+    tiles: v.array(v.object({ id: tileId, player, position, scored: v.boolean() })),
+    lockouts: v.union(v.null(), v.object({ "1": lockouts, "2": lockouts })),
+    // Older games persisted values now derived from tiles.
+    scores: v.optional(v.object({ "1": v.number(), "2": v.number() })),
+    winner: v.optional(v.union(player, v.null())),
     turnNumber: v.number(),
     attemptNumber: v.optional(v.number()),
-    aiPlan: v.optional(v.object({
-      goal: v.union(v.literal("attack"), v.literal("defend"), v.literal("reposition")),
-      targetTile: v.union(v.literal("A"), v.literal("B"), v.literal("C"), v.null()),
-      opponentStyle: v.union(v.literal("votes"), v.literal("tiles"), v.literal("mixed")),
-      createdTurn: v.number(),
-    })),
-
-    // Status
+    aiPlan: v.optional(aiPlanValidator),
     status: v.union(v.literal("waiting_for_p2"), v.literal("active"), v.literal("completed")),
   }),
 
@@ -69,31 +59,8 @@ export default defineSchema({
     gameId: v.id("games"),
     turnNumber: v.number(),
     attemptNumber: v.optional(v.number()),
-    player: v.union(v.literal(1), v.literal(2)),
-    action: v.union(
-      v.object({
-        type: v.literal("vote"),
-        direction: v.union(v.literal("U"), v.literal("D"), v.literal("L"), v.literal("R")),
-      }),
-      v.object({
-        type: v.literal("moveTile"),
-        tileId: v.union(v.literal("A"), v.literal("B"), v.literal("C")),
-        direction: v.union(
-          v.literal("U"),
-          v.literal("D"),
-          v.literal("L"),
-          v.literal("R"),
-          v.literal("UL"),
-          v.literal("UR"),
-          v.literal("DL"),
-          v.literal("DR"),
-        ),
-      }),
-    ),
-  })
-    .index("by_game", ["gameId"])
-    .index("by_game_turn", ["gameId", "turnNumber"])
-    .index("by_game_turn_player", ["gameId", "turnNumber", "player"])
-    .index("by_game_attempt", ["gameId", "attemptNumber"])
-    .index("by_game_attempt_player", ["gameId", "attemptNumber", "player"]),
+    player,
+    action: actionValidator,
+    outcome: v.optional(v.string()),
+  }).index("by_game_attempt", ["gameId", "attemptNumber"]),
 });

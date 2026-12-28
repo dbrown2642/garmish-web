@@ -1,12 +1,5 @@
 import { twMerge } from "tailwind-merge";
-import type {
-  Action,
-  CardinalDirection,
-  Direction,
-  GameState,
-  Player,
-  Position,
-} from "~/lib/engine";
+import type { CardinalDirection, Direction, GameState, Player } from "~/lib/engine";
 
 const LOCKOUT_POSITION_CLASSES: Record<Direction, string> = {
   U: "top-0 left-1/2 -translate-x-1/2",
@@ -54,18 +47,6 @@ const LOCKOUT_SIZE_CLASSES: Record<Direction, string> = {
   DR: "size-2.5",
 };
 
-// Offset to shift SVG outward by 0.5px to account for centered stroke
-const LOCKOUT_OFFSETS: Record<Direction, React.CSSProperties> = {
-  U: { top: "-0.5px" },
-  D: { bottom: "-0.5px" },
-  L: { left: "-0.5px" },
-  R: { right: "-0.5px" },
-  UL: { top: "-0.5px", left: "-0.5px" },
-  UR: { top: "-0.5px", right: "-0.5px" },
-  DL: { bottom: "-0.5px", left: "-0.5px" },
-  DR: { bottom: "-0.5px", right: "-0.5px" },
-};
-
 type CellPiece = {
   isPawn: boolean;
   tile: GameState["tiles"][number] | undefined;
@@ -79,7 +60,7 @@ type CellState = {
 
 type CellInteraction = {
   isValidDestination: boolean;
-  validAction: Action | null;
+
   canSelectPawn: boolean;
   canSelectTile: boolean;
   onClick: () => void;
@@ -98,7 +79,6 @@ type CellContext = {
 };
 
 export type CellProps = {
-  position: Position;
   piece: CellPiece;
   state: CellState;
   interaction: CellInteraction;
@@ -113,6 +93,16 @@ export function Cell({
   lockouts: { pawnLockoutsP1, pawnLockoutsP2, tileLockouts },
   context: { isPendingPawnMove, isSelectingPawn, currentPlayer },
 }: CellProps) {
+  const indicators = isPawn
+    ? [...new Set([...pawnLockoutsP1, ...pawnLockoutsP2])].map((dir) => ({
+        dir,
+        fill: !pawnLockoutsP1.includes(dir)
+          ? "fill-board-player2-tile"
+          : !pawnLockoutsP2.includes(dir)
+            ? "fill-board-player1-tile"
+            : "fill-board-lockout",
+      }))
+    : tileLockouts.map((dir) => ({ dir, fill: "fill-board-lockout" }));
   const isClickable = isValidDestination || canSelectPawn || canSelectTile;
   const showPawnHover = isValidDestination && isSelectingPawn && !isPawn;
 
@@ -193,55 +183,19 @@ export function Cell({
         </div>
       )}
 
-      {tile && <div className="absolute text-xs leading-none font-bold" />}
-
-      {/* Pawn lockout indicators */}
-      {isPawn &&
-        (() => {
-          // Combine lockouts: shared directions get red, otherwise player color
-          const allDirs = new Set([...pawnLockoutsP1, ...pawnLockoutsP2]);
-          return Array.from(allDirs).map((dir) => {
-            const isShared = pawnLockoutsP1.includes(dir) && pawnLockoutsP2.includes(dir);
-            const isP1Only = pawnLockoutsP1.includes(dir) && !pawnLockoutsP2.includes(dir);
-            const fillClass = isShared
-              ? "fill-board-lockout"
-              : isP1Only
-                ? "fill-board-player1-tile"
-                : "fill-board-player2-tile";
-
-            return (
-              <svg
-                key={`pawn-lock-${dir}`}
-                className={twMerge(
-                  "absolute z-10",
-                  LOCKOUT_SIZE_CLASSES[dir],
-                  LOCKOUT_POSITION_CLASSES[dir],
-                )}
-                // style={LOCKOUT_OFFSETS[dir]}
-                viewBox={LOCKOUT_VIEWBOX[dir]}
-              >
-                <polygon points={LOCKOUT_TRIANGLES[dir]} className={fillClass} />
-              </svg>
-            );
-          });
-        })()}
-
-      {/* Tile lockout indicators */}
-      {tile &&
-        tileLockouts.map((dir) => (
-          <svg
-            key={`tile-lock-${dir}`}
-            className={twMerge(
-              "absolute z-10",
-              LOCKOUT_SIZE_CLASSES[dir],
-              LOCKOUT_POSITION_CLASSES[dir],
-            )}
-            // style={LOCKOUT_OFFSETS[dir]}
-            viewBox={LOCKOUT_VIEWBOX[dir]}
-          >
-            <polygon points={LOCKOUT_TRIANGLES[dir]} className="fill-board-lockout" />
-          </svg>
-        ))}
+      {indicators.map(({ dir, fill }) => (
+        <svg
+          key={dir}
+          className={twMerge(
+            "absolute z-10",
+            LOCKOUT_SIZE_CLASSES[dir],
+            LOCKOUT_POSITION_CLASSES[dir],
+          )}
+          viewBox={LOCKOUT_VIEWBOX[dir]}
+        >
+          <polygon points={LOCKOUT_TRIANGLES[dir]} className={fill} />
+        </svg>
+      ))}
     </div>
   );
 }

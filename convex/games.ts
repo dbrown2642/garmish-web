@@ -1,19 +1,19 @@
 import { getAuthUserId } from "@convex-dev/auth/server";
 import { v } from "convex/values";
+import type { Player } from "~/lib/engine";
 import {
   actionKey,
   clearExhaustedLockouts,
   createInitialState,
   legalActions,
   resolve,
-  score,
   winner,
   type Action,
   type GameState,
-  type Tile,
 } from "~/lib/engine";
 import { internal } from "./_generated/api";
 import type { Doc, Id } from "./_generated/dataModel";
+import type { QueryCtx } from "./_generated/server";
 import {
   internalAction,
   internalMutation,
@@ -22,37 +22,7 @@ import {
   query,
   type MutationCtx,
 } from "./_generated/server";
-
-const actionValidator = v.union(
-  v.object({
-    type: v.literal("vote"),
-    direction: v.union(v.literal("U"), v.literal("D"), v.literal("L"), v.literal("R")),
-  }),
-  v.object({
-    type: v.literal("moveTile"),
-    tileId: v.union(v.literal("A"), v.literal("B"), v.literal("C")),
-    direction: v.union(
-      v.literal("U"),
-      v.literal("D"),
-      v.literal("L"),
-      v.literal("R"),
-      v.literal("UL"),
-      v.literal("UR"),
-      v.literal("DL"),
-      v.literal("DR"),
-    ),
-  }),
-);
-
-const aiPlanValidator = v.union(
-  v.null(),
-  v.object({
-    goal: v.union(v.literal("attack"), v.literal("defend"), v.literal("reposition")),
-    targetTile: v.union(v.literal("A"), v.literal("B"), v.literal("C"), v.null()),
-    opponentStyle: v.union(v.literal("votes"), v.literal("tiles"), v.literal("mixed")),
-    createdTurn: v.number(),
-  }),
-);
+import { actionValidator, aiPlanValidator } from "./schema";
 
 function currentGame(game: Doc<"games">): boolean {
   return game.player1UserId !== undefined && game.attemptNumber !== undefined;
@@ -69,29 +39,52 @@ function playerForUser(game: Doc<"games">, userId: Id<"users"> | null): 1 | 2 | 
   return null;
 }
 
-async function finishAttempt(
-  ctx: MutationCtx,
-  gameId: Id<"games">,
-  game: Doc<"games">,
-  p1Action: Action,
-  p2Action: Action,
-): Promise<void> {
-  const { newState, lockout } = resolve(gameState(game), p1Action, p2Action);
-  const nextAttempt = game.attemptNumber! + 1;
+function pendingAction(ctx: QueryCtx, game: Doc<"games">) {
+  return ctx.db
+    .query("actions")
+    .withIndex("by_game_attempt", (q) =>
+      q.eq("gameId", game._id).eq("attemptNumber", game.attemptNumber),
+    )
+    .first();
+}
+
+async function submit(ctx: MutationCtx, game: Doc<"games">, player: Player, action: Action) {
+  const state = gameState(game);
+  if (!legalActions(state, player).some((valid) => actionKey(valid) === actionKey(action)))
+    throw new Error("Invalid action");
+  const gameId = game._id;
+  const attemptNumber = game.attemptNumber!;
+  const pending = await pendingAction(ctx, game);
+  if (pending?.player === player) {
+    if (game.mode === "pvp" || player === 1) await ctx.db.patch(pending._id, { action });
+    return;
+  }
+  const row = { gameId, turnNumber: game.turnNumber, attemptNumber, player, action };
+  if (!pending) {
+    await ctx.db.insert("actions", row);
+    return;
+  }
+  const { newState, lockout } =
+    player === 1 ? resolve(state, action, pending.action) : resolve(state, pending.action, action);
+  const scored = newState.tiles.find((tile, i) => tile.scored && !state.tiles[i].scored);
+  const { x, y } = newState.pawn;
+  const outcome = lockout
+    ? "LOCKOUT"
+    : `pawn (${x},${y})` + (scored ? `, Player ${scored.player} scored ${scored.id}` : "");
+  await ctx.db.insert("actions", { ...row, outcome });
+  const completed = winner(newState) !== null;
   await ctx.db.patch(gameId, {
-    pawn: newState.pawn,
-    tiles: newState.tiles,
-    scores: { 1: score(newState, 1), 2: score(newState, 2) },
-    winner: winner(newState),
-    lockouts: newState.lockouts,
+    ...newState,
+    scores: undefined,
+    winner: undefined,
     turnNumber: game.turnNumber + (lockout ? 0 : 1),
-    attemptNumber: nextAttempt,
-    status: winner(newState) === null ? "active" : "completed",
+    attemptNumber: attemptNumber + 1,
+    status: completed ? "completed" : "active",
   });
-  if (game.mode === "ai" && winner(newState) === null) {
+  if (game.mode === "ai" && !completed) {
     await ctx.scheduler.runAfter(0, internal.games.executeAIMove, {
       gameId,
-      attemptNumber: nextAttempt,
+      attemptNumber: attemptNumber + 1,
     });
   }
 }
@@ -107,11 +100,7 @@ export const createGame = mutation({
       player1UserId: userId,
       player2UserId: null,
       player1LastSeen: Date.now(),
-      pawn: initialState.pawn,
-      tiles: initialState.tiles,
-      scores: { 1: 0, 2: 0 },
-      winner: null,
-      lockouts: null,
+      ...initialState,
       turnNumber: 0,
       attemptNumber: 0,
       status: mode === "ai" ? "active" : "waiting_for_p2",
@@ -172,49 +161,11 @@ export const submitAction = mutation({
     const userId = await getAuthUserId(ctx);
     const game = await ctx.db.get(gameId);
     if (!game || !currentGame(game)) throw new Error("Game not found");
-    if (game.status !== "active" || game.winner !== null) throw new Error("Game is not active");
+    if (game.status !== "active") throw new Error("Game is not active");
     const player = playerForUser(game, userId);
     if (!player) throw new Error("Not a player in this game");
-    if (
-      !legalActions(gameState(game), player).some((valid) => actionKey(valid) === actionKey(action))
-    ) {
-      throw new Error("Invalid action");
-    }
-
     if (attemptNumber !== game.attemptNumber) throw new Error("Stale attempt");
-    const existing = await ctx.db
-      .query("actions")
-      .withIndex("by_game_attempt_player", (q) =>
-        q.eq("gameId", gameId).eq("attemptNumber", attemptNumber).eq("player", player),
-      )
-      .first();
-    if (existing) await ctx.db.delete(existing._id);
-    await ctx.db.insert("actions", {
-      gameId,
-      turnNumber: game.turnNumber,
-      attemptNumber,
-      player,
-      action,
-    });
-
-    const opponent = await ctx.db
-      .query("actions")
-      .withIndex("by_game_attempt_player", (q) =>
-        q
-          .eq("gameId", gameId)
-          .eq("attemptNumber", attemptNumber)
-          .eq("player", player === 1 ? 2 : 1),
-      )
-      .first();
-    if (opponent) {
-      await finishAttempt(
-        ctx,
-        gameId,
-        game,
-        player === 1 ? action : opponent.action,
-        player === 2 ? action : opponent.action,
-      );
-    }
+    await submit(ctx, game, player, action);
   },
 });
 
@@ -225,68 +176,25 @@ export const getGame = query({
     if (!id) return null;
     const game = await ctx.db.get(id);
     if (!game) return null;
+    const player = playerForUser(game, await getAuthUserId(ctx));
+    const pending = player && game.status === "active" ? await pendingAction(ctx, game) : null;
     return {
       _id: game._id,
       mode: game.mode,
-      pawn: game.pawn,
-      tiles: game.tiles,
-
-      winner: game.winner,
-      lockouts: gameState(game).lockouts,
+      ...gameState(game),
+      player,
+      submitted: pending?.player === player,
+      opponentSubmitted: pending !== null && pending.player !== player,
+      opponentLastSeen:
+        player === 1
+          ? (game.player2LastSeen ?? null)
+          : player === 2
+            ? (game.player1LastSeen ?? null)
+            : null,
       turnNumber: game.turnNumber,
       attemptNumber: game.attemptNumber ?? null,
-      status: currentGame(game) ? game.status : "retired",
-      player2Joined: game.mode === "ai" || game.player2UserId != null,
-      player1LastSeen: game.player1LastSeen ?? null,
-      player2LastSeen: game.player2LastSeen ?? null,
+      status: currentGame(game) ? game.status : ("retired" as const),
     };
-  },
-});
-
-export const getMyPlayer = query({
-  args: { gameId: v.id("games") },
-  handler: async (ctx, { gameId }): Promise<1 | 2 | null> => {
-    const game = await ctx.db.get(gameId);
-    return game ? playerForUser(game, await getAuthUserId(ctx)) : null;
-  },
-});
-
-export const hasOpponentSubmitted = query({
-  args: { gameId: v.id("games") },
-  handler: async (ctx, { gameId }): Promise<boolean> => {
-    const game = await ctx.db.get(gameId);
-    if (!game || !currentGame(game)) return false;
-    const player = playerForUser(game, await getAuthUserId(ctx));
-    if (!player) return false;
-    return (
-      (await ctx.db
-        .query("actions")
-        .withIndex("by_game_attempt_player", (q) =>
-          q
-            .eq("gameId", gameId)
-            .eq("attemptNumber", game.attemptNumber)
-            .eq("player", player === 1 ? 2 : 1),
-        )
-        .first()) !== null
-    );
-  },
-});
-
-export const haveISubmitted = query({
-  args: { gameId: v.id("games") },
-  handler: async (ctx, { gameId }): Promise<boolean> => {
-    const game = await ctx.db.get(gameId);
-    if (!game || !currentGame(game)) return false;
-    const player = playerForUser(game, await getAuthUserId(ctx));
-    if (!player) return false;
-    return (
-      (await ctx.db
-        .query("actions")
-        .withIndex("by_game_attempt_player", (q) =>
-          q.eq("gameId", gameId).eq("attemptNumber", game.attemptNumber).eq("player", player),
-        )
-        .first()) !== null
-    );
   },
 });
 
@@ -303,7 +211,7 @@ export const executeAIMove = internalAction({
     )
       return;
 
-    const history = await ctx.runQuery(internal.games.getGameHistory, { gameId });
+    const history = await ctx.runQuery(internal.games.getGameHistory, { gameId, attemptNumber });
     const { generateAIMove } = await import("~/lib/ai-player");
     const state = gameState(game);
     let action: Action;
@@ -328,48 +236,28 @@ export const getGameForAI = internalQuery({
 });
 
 export const getGameHistory = internalQuery({
-  args: { gameId: v.id("games") },
-  handler: async (ctx, { gameId }) => {
-    const actions = await ctx.db
+  args: { gameId: v.id("games"), attemptNumber: v.number() },
+  handler: async (ctx, { gameId, attemptNumber }) => {
+    // Each completed attempt has two rows. Exclude pending choices even if the human moved first.
+    const rows = await ctx.db
       .query("actions")
-      .withIndex("by_game", (q) => q.eq("gameId", gameId))
+      .withIndex("by_game_attempt", (q) =>
+        q
+          .eq("gameId", gameId)
+          .gte("attemptNumber", Math.max(0, attemptNumber - 12))
+          .lt("attemptNumber", attemptNumber),
+      )
       .collect();
-    const attempts = new Map<number, { p1?: Action; p2?: Action }>();
-    for (const action of actions) {
-      if (action.attemptNumber === undefined) continue;
-      const attempt = attempts.get(action.attemptNumber) ?? {};
-      if (action.player === 1) attempt.p1 = action.action;
-      else attempt.p2 = action.action;
-      attempts.set(action.attemptNumber, attempt);
-    }
-    let state = createInitialState();
-    let turnNumber = 0;
-    const history: Array<{
-      turnNumber: number;
-      p1Action: Action;
-      p2Action: Action;
-      outcome: string;
-    }> = [];
-    for (const [, attempt] of [...attempts].sort(([a], [b]) => a - b)) {
-      if (!attempt.p1 || !attempt.p2) continue;
-      const previous = state;
-      const result = resolve(previous, attempt.p1, attempt.p2);
-      state = result.newState;
-      const scoredTile = state.tiles.find(
-        (tile) =>
-          tile.scored &&
-          !previous.tiles.find(
-            (oldTile: Tile) =>
-              oldTile.id === tile.id && oldTile.player === tile.player && oldTile.scored,
-          ),
-      );
-      const outcome = result.lockout
-        ? "LOCKOUT"
-        : scoredTile
-          ? `pawn (${state.pawn.x},${state.pawn.y}), ${scoredTile.player === 1 ? "OPP" : "YOU"} SCORED ${scoredTile.id}`
-          : `pawn (${state.pawn.x},${state.pawn.y})`;
-      history.push({ turnNumber, p1Action: attempt.p1, p2Action: attempt.p2, outcome });
-      if (!result.lockout) turnNumber++;
+    const history = [];
+    for (let i = 1; i < rows.length; i += 2) {
+      const first = rows[i - 1],
+        second = rows[i];
+      const [p1, p2] = first.player === 1 ? [first, second] : [second, first];
+      history.push({
+        p1Action: p1.action,
+        p2Action: p2.action,
+        outcome: first.outcome ?? second.outcome ?? "",
+      });
     }
     return history;
   },
@@ -380,7 +268,7 @@ export const submitAIAction = internalMutation({
     gameId: v.id("games"),
     attemptNumber: v.number(),
     action: actionValidator,
-    plan: v.optional(aiPlanValidator),
+    plan: v.optional(v.union(v.null(), aiPlanValidator)),
   },
   handler: async (ctx, { gameId, attemptNumber, action, plan }): Promise<void> => {
     const game = await ctx.db.get(gameId);
@@ -392,30 +280,7 @@ export const submitAIAction = internalMutation({
       game.attemptNumber !== attemptNumber
     )
       return;
-    if (!legalActions(gameState(game), 2).some((valid) => actionKey(valid) === actionKey(action))) {
-      throw new Error("AI action is no longer valid");
-    }
-    const existing = await ctx.db
-      .query("actions")
-      .withIndex("by_game_attempt_player", (q) =>
-        q.eq("gameId", gameId).eq("attemptNumber", attemptNumber).eq("player", 2),
-      )
-      .first();
-    if (existing) return;
+    await submit(ctx, game, 2, action);
     if (plan) await ctx.db.patch(gameId, { aiPlan: plan });
-    await ctx.db.insert("actions", {
-      gameId,
-      turnNumber: game.turnNumber,
-      attemptNumber,
-      player: 2,
-      action,
-    });
-    const p1 = await ctx.db
-      .query("actions")
-      .withIndex("by_game_attempt_player", (q) =>
-        q.eq("gameId", gameId).eq("attemptNumber", attemptNumber).eq("player", 1),
-      )
-      .first();
-    if (p1) await finishAttempt(ctx, gameId, game, p1.action, action);
   },
 });

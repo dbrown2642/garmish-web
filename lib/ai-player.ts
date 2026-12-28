@@ -5,7 +5,6 @@ import type { Action, GameState, TileId } from "./engine";
 import { actionKey, score } from "./engine";
 
 export type GameHistory = Array<{
-  turnNumber: number;
   p1Action: Action;
   p2Action: Action;
   outcome: string;
