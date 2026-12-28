@@ -166,16 +166,22 @@ describe("game seats and actions", () => {
       ...args,
       action: { type: "vote", direction: "U" },
     });
-    await t.mutation(internal.games.fallbackAI, args);
-    await t.mutation(internal.games.submitAIAction, {
-      ...args,
-      action: { type: "vote", direction: "D" },
-      plan: null,
-      ai: { requested: "jev", policy: "jev", model: "typesafe-ai/jev", planner: null },
+    let release: () => void = () => {};
+    const stalled = new Promise<void>((resolve) => {
+      release = resolve;
     });
+    evaluate.mockImplementation(async () => {
+      await stalled;
+      return { answers: { humanMove: { probabilities: { "vote:U": 1 } } } };
+    });
+    await vi.advanceTimersByTimeAsync(0);
+    expect(evaluate).toHaveBeenCalledOnce();
+    await vi.advanceTimersByTimeAsync(8000);
+    const rows = await t.run((ctx) => ctx.db.query("attempts").collect());
+    release();
     await t.finishAllScheduledFunctions(vi.runAllTimers);
-    expect(await t.run((ctx) => ctx.db.query("attempts").collect())).toHaveLength(1);
-    expect(evaluate).not.toHaveBeenCalled();
+    expect(rows).toMatchObject([{ ai: { policy: "adaptive", requested: "jev" } }]);
+    expect(await t.run((ctx) => ctx.db.query("attempts").collect())).toEqual(rows);
   });
 
   test("a repeated confirmation cannot play the next attempt", async () => {

@@ -130,6 +130,7 @@ async function finish(
   p1Action: Action,
   p2Action: Action,
   ai?: Doc<"attempts">["ai"],
+  plan?: Doc<"games">["aiPlan"],
 ) {
   const state = gameState(game);
   const { newState, lockout } = resolve(state, p1Action, p2Action);
@@ -147,7 +148,7 @@ async function finish(
   await ctx.db.patch(game._id, {
     ...newState,
     pending: undefined,
-    ...(!ai?.planner && game.aiPlan ? { aiPlan: undefined } : {}),
+    aiPlan: plan,
     scores: undefined,
     lockouts: undefined,
     winner: undefined,
@@ -368,7 +369,6 @@ export const submitAIAction = internalMutation({
     if (!activeAI(game, attemptNumber)) return;
     const pending = await pendingAction(ctx, game);
     if (pending?.player !== 1) return;
-    await finish(ctx, game, pending.action, action, ai);
-    if (plan) await ctx.db.patch(gameId, { aiPlan: plan });
+    await finish(ctx, game, pending.action, action, ai, plan ?? undefined);
   },
 });
