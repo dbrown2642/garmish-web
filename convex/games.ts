@@ -1,13 +1,16 @@
 import { getAuthUserId } from "@convex-dev/auth/server";
 import { v } from "convex/values";
 import {
+  actionKey,
+  clearExhaustedLockouts,
   createInitialState,
-  getAvailableActions,
+  legalActions,
   resolve,
+  score,
+  winner,
   type Action,
   type GameState,
   type Tile,
-  type TurnState,
 } from "~/lib/engine";
 import { internal } from "./_generated/api";
 import type { Doc, Id } from "./_generated/dataModel";
@@ -41,38 +44,22 @@ const actionValidator = v.union(
   }),
 );
 
-const aiPlanValidator = v.union(v.null(), v.object({
-  goal: v.union(v.literal("attack"), v.literal("defend"), v.literal("reposition")),
-  targetTile: v.union(v.literal("A"), v.literal("B"), v.literal("C"), v.null()),
-  opponentStyle: v.union(v.literal("votes"), v.literal("tiles"), v.literal("mixed")),
-  createdTurn: v.number(),
-}));
+const aiPlanValidator = v.union(
+  v.null(),
+  v.object({
+    goal: v.union(v.literal("attack"), v.literal("defend"), v.literal("reposition")),
+    targetTile: v.union(v.literal("A"), v.literal("B"), v.literal("C"), v.null()),
+    opponentStyle: v.union(v.literal("votes"), v.literal("tiles"), v.literal("mixed")),
+    createdTurn: v.number(),
+  }),
+);
 
 function currentGame(game: Doc<"games">): boolean {
   return game.player1UserId !== undefined && game.attemptNumber !== undefined;
 }
 
 function gameState(game: Doc<"games">): GameState {
-  return {
-    pawn: game.pawn,
-    tiles: game.tiles,
-    scores: game.scores as GameState["scores"],
-    winner: game.winner,
-    lockouts: game.lockouts as GameState["lockouts"],
-  };
-}
-
-function turnState(game: Doc<"games">): TurnState {
-  return { gameState: gameState(game), phase: "p1-action", p1PendingAction: null };
-}
-
-function sameAction(left: Action, right: Action): boolean {
-  if (left.type !== right.type) return false;
-  if (left.type === "vote" && right.type === "vote") return left.direction === right.direction;
-  if (left.type === "moveTile" && right.type === "moveTile") {
-    return left.tileId === right.tileId && left.direction === right.direction;
-  }
-  return false;
+  return clearExhaustedLockouts({ pawn: game.pawn, tiles: game.tiles, lockouts: game.lockouts });
 }
 
 function playerForUser(game: Doc<"games">, userId: Id<"users"> | null): 1 | 2 | null {
@@ -94,14 +81,14 @@ async function finishAttempt(
   await ctx.db.patch(gameId, {
     pawn: newState.pawn,
     tiles: newState.tiles,
-    scores: newState.scores,
-    winner: newState.winner,
+    scores: { 1: score(newState, 1), 2: score(newState, 2) },
+    winner: winner(newState),
     lockouts: newState.lockouts,
     turnNumber: game.turnNumber + (lockout ? 0 : 1),
     attemptNumber: nextAttempt,
-    status: newState.winner === null ? "active" : "completed",
+    status: winner(newState) === null ? "active" : "completed",
   });
-  if (game.mode === "ai" && newState.winner === null) {
+  if (game.mode === "ai" && winner(newState) === null) {
     await ctx.scheduler.runAfter(0, internal.games.executeAIMove, {
       gameId,
       attemptNumber: nextAttempt,
@@ -122,7 +109,7 @@ export const createGame = mutation({
       player1LastSeen: Date.now(),
       pawn: initialState.pawn,
       tiles: initialState.tiles,
-      scores: initialState.scores,
+      scores: { 1: 0, 2: 0 },
       winner: null,
       lockouts: null,
       turnNumber: 0,
@@ -188,7 +175,9 @@ export const submitAction = mutation({
     if (game.status !== "active" || game.winner !== null) throw new Error("Game is not active");
     const player = playerForUser(game, userId);
     if (!player) throw new Error("Not a player in this game");
-    if (!getAvailableActions(turnState(game), player).some((valid) => sameAction(valid, action))) {
+    if (
+      !legalActions(gameState(game), player).some((valid) => actionKey(valid) === actionKey(action))
+    ) {
       throw new Error("Invalid action");
     }
 
@@ -211,7 +200,10 @@ export const submitAction = mutation({
     const opponent = await ctx.db
       .query("actions")
       .withIndex("by_game_attempt_player", (q) =>
-        q.eq("gameId", gameId).eq("attemptNumber", attemptNumber).eq("player", player === 1 ? 2 : 1),
+        q
+          .eq("gameId", gameId)
+          .eq("attemptNumber", attemptNumber)
+          .eq("player", player === 1 ? 2 : 1),
       )
       .first();
     if (opponent) {
@@ -238,9 +230,9 @@ export const getGame = query({
       mode: game.mode,
       pawn: game.pawn,
       tiles: game.tiles,
-      scores: game.scores as GameState["scores"],
+
       winner: game.winner,
-      lockouts: game.lockouts as GameState["lockouts"],
+      lockouts: gameState(game).lockouts,
       turnNumber: game.turnNumber,
       attemptNumber: game.attemptNumber ?? null,
       status: currentGame(game) ? game.status : "retired",
@@ -270,7 +262,10 @@ export const hasOpponentSubmitted = query({
       (await ctx.db
         .query("actions")
         .withIndex("by_game_attempt_player", (q) =>
-          q.eq("gameId", gameId).eq("attemptNumber", game.attemptNumber).eq("player", player === 1 ? 2 : 1),
+          q
+            .eq("gameId", gameId)
+            .eq("attemptNumber", game.attemptNumber)
+            .eq("player", player === 1 ? 2 : 1),
         )
         .first()) !== null
     );
@@ -305,11 +300,12 @@ export const executeAIMove = internalAction({
       game.mode !== "ai" ||
       game.status !== "active" ||
       game.attemptNumber !== attemptNumber
-    ) return;
+    )
+      return;
 
     const history = await ctx.runQuery(internal.games.getGameHistory, { gameId });
     const { generateAIMove } = await import("~/lib/ai-player");
-    const state = turnState(game);
+    const state = gameState(game);
     let action: Action;
     let plan = game.aiPlan ?? null;
     try {
@@ -318,7 +314,7 @@ export const executeAIMove = internalAction({
       plan = decision.plan;
     } catch (error) {
       console.error("AI move generation failed:", error);
-      const available = getAvailableActions(state, 2);
+      const available = legalActions(state, 2);
       if (available.length === 0) return;
       action = available[Math.floor(Math.random() * available.length)];
     }
@@ -363,7 +359,8 @@ export const getGameHistory = internalQuery({
         (tile) =>
           tile.scored &&
           !previous.tiles.find(
-            (oldTile: Tile) => oldTile.id === tile.id && oldTile.player === tile.player && oldTile.scored,
+            (oldTile: Tile) =>
+              oldTile.id === tile.id && oldTile.player === tile.player && oldTile.scored,
           ),
       );
       const outcome = result.lockout
@@ -379,7 +376,12 @@ export const getGameHistory = internalQuery({
 });
 
 export const submitAIAction = internalMutation({
-  args: { gameId: v.id("games"), attemptNumber: v.number(), action: actionValidator, plan: v.optional(aiPlanValidator) },
+  args: {
+    gameId: v.id("games"),
+    attemptNumber: v.number(),
+    action: actionValidator,
+    plan: v.optional(aiPlanValidator),
+  },
   handler: async (ctx, { gameId, attemptNumber, action, plan }): Promise<void> => {
     const game = await ctx.db.get(gameId);
     if (
@@ -388,8 +390,9 @@ export const submitAIAction = internalMutation({
       game.mode !== "ai" ||
       game.status !== "active" ||
       game.attemptNumber !== attemptNumber
-    ) return;
-    if (!getAvailableActions(turnState(game), 2).some((valid) => sameAction(valid, action))) {
+    )
+      return;
+    if (!legalActions(gameState(game), 2).some((valid) => actionKey(valid) === actionKey(action))) {
       throw new Error("AI action is no longer valid");
     }
     const existing = await ctx.db

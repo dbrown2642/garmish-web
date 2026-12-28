@@ -1,12 +1,6 @@
 import type { ReactNode } from "react";
-import type { Action, GameState, Player, PlayerLockouts, Position, TileId } from "~/lib/engine";
-import {
-  BOARD_SIZE,
-  getActionDestination,
-  getDeadCells,
-  getLockoutsForCell,
-  positionsEqual,
-} from "~/lib/engine";
+import type { Action, GameState, Player, Position, TileId } from "~/lib/engine";
+import { BOARD_SIZE, getActionDestination, positionsEqual } from "~/lib/engine";
 import { Cell } from "./cell";
 
 type BoardProps = {
@@ -15,7 +9,7 @@ type BoardProps = {
   availableActions: Action[];
   selectedPiece: "pawn" | TileId | null;
   pendingAction: Action | null;
-  lockouts: PlayerLockouts | null;
+
   onPieceSelect: (piece: "pawn" | TileId) => void;
   onActionSelect: (action: Action) => void;
 };
@@ -26,7 +20,7 @@ export function Board({
   availableActions,
   selectedPiece,
   pendingAction,
-  lockouts,
+
   onPieceSelect,
   onActionSelect,
 }: BoardProps) {
@@ -37,7 +31,6 @@ export function Board({
 
   const isPendingPawnMove = pendingAction?.type === "vote";
   const isSelectingPawn = selectedPiece === "pawn";
-  const deadCells = getDeadCells(state);
 
   // Calculate valid positions from available actions
   const validPositionsMap = new Map<string, Action>();
@@ -56,8 +49,9 @@ export function Board({
       const posKey = `${x},${y}`;
 
       const isPawn = positionsEqual(state.pawn, pos);
-      const tile = state.tiles.find((t) => !t.scored && positionsEqual(t.position, pos));
-      const isDeadCell = deadCells.some((dead) => positionsEqual(dead, pos));
+      const occupant = state.tiles.find((t) => positionsEqual(t.position, pos));
+      const isDeadCell = !!occupant?.scored;
+      const tile = isDeadCell ? undefined : occupant;
 
       const validAction = validPositionsMap.get(posKey) || null;
       const isValidDestination = validAction !== null;
@@ -75,7 +69,9 @@ export function Board({
         : false;
 
       // Collect lockouts for this cell
-      const { pawnLockoutsP1, pawnLockoutsP2, tileLockouts } = getLockoutsForCell(state, pos, tile);
+      const pawnLockoutsP1 = state.lockouts?.[1].pawn ?? [];
+      const pawnLockoutsP2 = state.lockouts?.[2].pawn ?? [];
+      const tileLockouts = tile ? (state.lockouts?.[tile.player].tiles[tile.id] ?? []) : [];
 
       const handleClick = () => {
         if (validAction) {

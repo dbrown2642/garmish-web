@@ -1,5 +1,13 @@
 import { describe, expect, test } from "vitest";
-import { createInitialState, getAvailableActions, resolve, type GameState, type Player } from "./engine";
+import {
+  createInitialState,
+  legalActions,
+  resolve,
+  score,
+  winner,
+  type CardinalDirection,
+  type GameState,
+} from "./engine";
 
 function randomFromSeed(initial: number): () => number {
   let state = initial >>> 0;
@@ -10,18 +18,15 @@ function randomFromSeed(initial: number): () => number {
 }
 
 function assertState(state: GameState): void {
-  for (const player of [1, 2] as Player[]) {
-    expect(state.scores[player]).toBe(state.tiles.filter((tile) => tile.player === player && tile.scored).length);
-    expect(state.scores[player]).toBeGreaterThanOrEqual(0);
-    expect(state.scores[player]).toBeLessThanOrEqual(3);
-  }
+  expect(new Set(state.tiles.map((t) => JSON.stringify(t.position))).size).toBe(6);
   for (const position of [state.pawn, ...state.tiles.map((tile) => tile.position)]) {
     expect(position.x).toBeGreaterThanOrEqual(0);
     expect(position.x).toBeLessThan(5);
     expect(position.y).toBeGreaterThanOrEqual(0);
     expect(position.y).toBeLessThan(5);
   }
-  if (state.winner) expect(state.scores[state.winner]).toBe(3);
+  const won = winner(state);
+  if (won) expect(score(state, won)).toBe(3);
 }
 
 describe("game engine invariants", () => {
@@ -29,20 +34,86 @@ describe("game engine invariants", () => {
     for (let seed = 1; seed <= 25; seed++) {
       const random = randomFromSeed(seed);
       let state = createInitialState();
-      for (let attempt = 0; attempt < 100 && !state.winner; attempt++) {
-        const turnState = { gameState: state, phase: "p1-action" as const, p1PendingAction: null };
-        const p1 = getAvailableActions(turnState, 1);
-        const p2 = getAvailableActions(turnState, 2);
+      for (let attempt = 0; attempt < 100 && !winner(state); attempt++) {
+        const p1 = legalActions(state, 1);
+        const p2 = legalActions(state, 2);
         expect(p1.length).toBeGreaterThan(0);
         expect(p2.length).toBeGreaterThan(0);
-        const result = resolve(state, p1[Math.floor(random() * p1.length)], p2[Math.floor(random() * p2.length)]);
+        const result = resolve(
+          state,
+          p1[Math.floor(random() * p1.length)],
+          p2[Math.floor(random() * p2.length)],
+        );
         if (result.lockout) {
           expect(result.newState.pawn).toEqual(state.pawn);
-          expect(result.newState.scores).toEqual(state.scores);
+          expect(result.newState.tiles).toEqual(state.tiles);
         }
         state = result.newState;
         assertState(state);
       }
     }
   });
+});
+
+const vote = (direction: CardinalDirection) => ({ type: "vote", direction }) as const;
+
+test("all vote pairs wrap at the top left and opposite votes lock out", () => {
+  const state = createInitialState();
+  state.pawn = { x: 0, y: 0 };
+  const directions = ["U", "D", "L", "R"] as const;
+  const expected = [
+    ["03", "00", "44", "14"],
+    ["00", "02", "41", "11"],
+    ["44", "41", "30", "00"],
+    ["14", "11", "00", "20"],
+  ];
+  directions.forEach((a, i) =>
+    directions.forEach((b, j) => {
+      const { newState, lockout } = resolve(state, vote(a), vote(b));
+      expect(String(newState.pawn.x) + newState.pawn.y).toBe(expected[i][j]);
+      expect(lockout).toBe(expected[i][j] === "00");
+    }),
+  );
+});
+
+test("a combined vote into a dead cell locks both directions", () => {
+  const state = createInitialState();
+  state.tiles[0] = { ...state.tiles[0], position: { x: 3, y: 1 }, scored: true };
+  const { newState } = resolve(state, vote("U"), vote("R"));
+  expect(newState.pawn).toEqual(state.pawn);
+  expect(legalActions(newState, 1)).not.toContainEqual(vote("U"));
+  expect(legalActions(newState, 2)).not.toContainEqual(vote("R"));
+  expect(state.lockouts).toBeNull();
+});
+
+test("a tile and pawn arriving together score after movement", () => {
+  const state = createInitialState();
+  const { newState } = resolve(
+    state,
+    { type: "moveTile", tileId: "A", direction: "DR" },
+    vote("L"),
+  );
+  expect(score(newState, 1)).toBe(1);
+  expect(legalActions(newState, 1).some((a) => a.type === "moveTile" && a.tileId === "A")).toBe(
+    false,
+  );
+  expect(state).toEqual(createInitialState());
+});
+
+test("exhausting one player's actions clears the stacked lockouts for both", () => {
+  let state = createInitialState();
+  const sequence =
+    "CUR/D AUR/CUL AUL/CL U/AUR BL/ADR BUL/U BD/AUR AUR/D L/R R/L AU/BUR AUL/BU ADL/BD ADR/CR";
+  for (const pair of sequence.split(" ")) {
+    const [x, y] = pair.split("/");
+    const move = (player: 1 | 2, key: string) =>
+      legalActions(state, player).find(
+        (a) => (a.type === "vote" ? "" : a.tileId) + a.direction === key,
+      )!;
+    state = resolve(state, move(1, x), move(2, y)).newState;
+  }
+  expect(state.lockouts).toBeNull();
+  expect([score(state, 1), score(state, 2)]).toEqual([2, 1]);
+  expect(legalActions(state, 1).length).toBeGreaterThan(0);
+  expect(legalActions(state, 2).length).toBeGreaterThan(0);
 });

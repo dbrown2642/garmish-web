@@ -4,8 +4,8 @@ import { useConvexConnectionState, useMutation, useQuery } from "convex/react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { twJoin, twMerge } from "tailwind-merge";
 import { api } from "~/convex/_generated/api";
-import type { Action, GameState, TileId } from "~/lib/engine";
-import { getAvailableActions } from "~/lib/engine";
+import type { Action, TileId } from "~/lib/engine";
+import { legalActions } from "~/lib/engine";
 import { Board } from "./board";
 import { NewGameButton } from "./new-game";
 
@@ -36,9 +36,17 @@ export function Game({ gameId }: GameProps) {
   const selectedPiece = choice.attempt === game?.attemptNumber ? choice.selectedPiece : null;
   const pendingAction = choice.attempt === game?.attemptNumber ? choice.pendingAction : null;
   const setSelectedPiece = (piece: "pawn" | TileId | null) =>
-    setChoice((current) => ({ ...current, attempt: game?.attemptNumber ?? null, selectedPiece: piece }));
+    setChoice((current) => ({
+      ...current,
+      attempt: game?.attemptNumber ?? null,
+      selectedPiece: piece,
+    }));
   const setPendingAction = (action: Action | null) =>
-    setChoice((current) => ({ ...current, attempt: game?.attemptNumber ?? null, pendingAction: action }));
+    setChoice((current) => ({
+      ...current,
+      attempt: game?.attemptNumber ?? null,
+      pendingAction: action,
+    }));
   const [submitting, setSubmitting] = useState(false);
   const [joinState, setJoinState] = useState<"idle" | "joining" | "joined" | "failed">("idle");
   const [joinError, setJoinError] = useState<string | null>(null);
@@ -61,7 +69,9 @@ export function Game({ gameId }: GameProps) {
     if (joinState !== "joined" || myPlayer !== null) return;
     const timeout = window.setTimeout(() => {
       setJoinState("failed");
-      setJoinError("Your seat was claimed, but the game has not updated. Check your connection and retry.");
+      setJoinError(
+        "Your seat was claimed, but the game has not updated. Check your connection and retry.",
+      );
     }, 10000);
     return () => window.clearTimeout(timeout);
   }, [joinState, myPlayer]);
@@ -79,26 +89,12 @@ export function Game({ gameId }: GameProps) {
     return () => window.clearInterval(interval);
   }, [convexGameId, myPlayer, connection.isWebSocketConnected, heartbeat]);
 
-  // Convert Convex game to GameState (or null if loading)
-  const gameState: GameState | null = useMemo(() => {
-    if (!game) return null;
-    return {
-      pawn: game.pawn,
-      tiles: game.tiles,
-      scores: game.scores as { 1: number; 2: number },
-      winner: game.winner,
-      lockouts: game.lockouts,
-    };
-  }, [game]);
-
+  const gameState = game;
   const validActionsForSelectedPiece: Action[] = useMemo(() => {
     if (!selectedPiece || !gameState || !myPlayer) return [];
     if (iSubmitted) return []; // Can't select new action after submitting
 
-    const availableActions = getAvailableActions(
-      { gameState, phase: "p1-action", p1PendingAction: null },
-      myPlayer,
-    );
+    const availableActions = legalActions(gameState, myPlayer);
 
     if (selectedPiece === "pawn") {
       return availableActions.filter(
@@ -156,7 +152,9 @@ export function Game({ gameId }: GameProps) {
     }
     return (
       <div className="flex flex-col items-center gap-3">
-        <p>{joinState === "failed" ? "Could not confirm your seat." : "Player 2 seat is available."}</p>
+        <p>
+          {joinState === "failed" ? "Could not confirm your seat." : "Player 2 seat is available."}
+        </p>
         <button
           className="border px-3 py-1 uppercase disabled:opacity-50"
           onClick={handleJoin}
@@ -165,7 +163,11 @@ export function Game({ gameId }: GameProps) {
           {joinState === "failed" ? "Retry join" : "Join game"}
         </button>
         {!connection.isWebSocketConnected && <p role="status">Reconnecting to game service...</p>}
-        {joinError && <p role="alert" className="max-w-sm text-center text-sm">{joinError}</p>}
+        {joinError && (
+          <p role="alert" className="max-w-sm text-center text-sm">
+            {joinError}
+          </p>
+        )}
       </div>
     );
   }
@@ -187,7 +189,13 @@ export function Game({ gameId }: GameProps) {
   };
 
   const handleConfirm = async () => {
-    if (!pendingAction || submitting || game.attemptNumber === null || !connection.isWebSocketConnected) return;
+    if (
+      !pendingAction ||
+      submitting ||
+      game.attemptNumber === null ||
+      !connection.isWebSocketConnected
+    )
+      return;
     setSubmitting(true);
 
     try {
@@ -235,7 +243,9 @@ export function Game({ gameId }: GameProps) {
   return (
     <div className="flex w-full flex-col items-center">
       {!connection.isWebSocketConnected && (
-        <p role="status" className="mb-3 text-sm">Connection lost. Reconnecting...</p>
+        <p role="status" className="mb-3 text-sm">
+          Connection lost. Reconnecting...
+        </p>
       )}
       {/* Status indicators */}
       <div
@@ -260,7 +270,6 @@ export function Game({ gameId }: GameProps) {
           availableActions={validActionsForSelectedPiece}
           selectedPiece={selectedPiece}
           pendingAction={pendingAction}
-          lockouts={gameState.lockouts}
           onPieceSelect={handlePieceSelect}
           onActionSelect={handleActionSelect}
         />

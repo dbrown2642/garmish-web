@@ -108,9 +108,8 @@ export function Rules() {
             <section>
               <h2 className="mb-2 font-serif text-base font-bold uppercase">Lockouts</h2>
               <p>
-                When a resolution conflict happens, the move you chose gets locked for you. You
-                can&apos;t choose your locked moves again until the board successfully resolves.
-                Lockouts stack up if you keep conflicting!
+                Each conflict locks your chosen move. Lockouts stack until a turn resolves.
+                If either player runs out of moves, all lockouts clear and both players retry.
               </p>
             </section>
 
