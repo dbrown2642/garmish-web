@@ -1,12 +1,54 @@
 "use client";
 
 import { useConvexConnectionState, useMutation, useQuery } from "convex/react";
+import { makeFunctionReference, type FunctionReturnType } from "convex/server";
 import { useEffect, useState } from "react";
 import { api } from "~/convex/_generated/api";
 import type { Id } from "~/convex/_generated/dataModel";
-import { winner } from "~/lib/engine";
+import { winner, type Action, type Player } from "~/lib/engine";
+import { legacyBlocks, type LegacyLockouts } from "~/lib/legacy";
 import { NewGameButton } from "./new-game";
 import { Play } from "./play";
+
+// The deployed pre-versioning API returns seat and submission state separately.
+type SeatArgs = { gameId: Id<"games"> };
+const getSeat = makeFunctionReference<"query", SeatArgs, Player | null>("games:getMyPlayer");
+const hasSubmitted = makeFunctionReference<"query", SeatArgs, boolean>("games:haveISubmitted");
+const submitLegacy = makeFunctionReference<"mutation", SeatArgs & { action: Action }, null>(
+  "games:submitAction",
+);
+type GameView = NonNullable<FunctionReturnType<typeof api.games.getGame>>;
+type LegacyView = Omit<
+  GameView,
+  "player" | "submitted" | "opponentLastSeen" | "blocked" | "needsRecovery"
+> & {
+  lockouts: LegacyLockouts | null;
+  player1LastSeen: number | null;
+  player2LastSeen: number | null;
+};
+
+function useGame(view: GameView | LegacyView | null | undefined) {
+  const legacy = view && !("player" in view) ? view : null;
+  const args = legacy ? { gameId: legacy._id } : "skip";
+  const player = useQuery(getSeat, args);
+  const submitted = useQuery(hasSubmitted, args);
+  const submit = useMutation(api.games.submitAction);
+  const oldSubmit = useMutation(submitLegacy);
+
+  if (!view) return view;
+  if ("player" in view) return { ...view, submit };
+  if (player === undefined || submitted === undefined) return undefined;
+  return {
+    ...view,
+    player,
+    submitted,
+    blocked: legacyBlocks(view.lockouts),
+    opponentLastSeen: player === 1 ? view.player2LastSeen : view.player1LastSeen,
+    needsRecovery: false,
+    submit: ({ gameId, action }: SeatArgs & { action: Action; attemptNumber: number }) =>
+      oldSubmit({ gameId, action }),
+  };
+}
 
 type GameProps = {
   gameId: string;
@@ -14,10 +56,9 @@ type GameProps = {
 
 export function Game({ gameId }: GameProps) {
   const connection = useConvexConnectionState();
-  const game = useQuery(api.games.getGame, { gameId });
+  const game = useGame(useQuery(api.games.getGame, { gameId }));
   const convexGameId = game?._id;
 
-  const submitActionMutation = useMutation(api.games.submitAction);
   const resume = useMutation(api.games.resumeAI);
   const heartbeat = useMutation(api.games.heartbeat);
 
@@ -109,7 +150,7 @@ export function Game({ gameId }: GameProps) {
         game.mode === "ai" ? null : opponentLastSeen !== null && now - opponentLastSeen < 35000
       }
       submit={async (action) => {
-        await submitActionMutation({ gameId: game._id, attemptNumber, action });
+        await game.submit({ gameId: game._id, attemptNumber, action });
       }}
     />
   );
