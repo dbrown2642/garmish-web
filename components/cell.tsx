@@ -1,4 +1,4 @@
-import type { Direction, Player, PlayerLockouts, Tile } from "~/lib/engine";
+import type { BlockedMove, Direction, Player, Tile } from "~/lib/engine";
 
 const arrows: Record<Direction, { style: string; viewBox: string; points: string }> = {
   U: {
@@ -36,7 +36,7 @@ type CellProps = {
   destination: boolean;
   previewPawn: boolean;
   currentPlayer: Player;
-  lockouts: PlayerLockouts | null;
+  blocked: BlockedMove[];
   onClick?: () => void;
 };
 
@@ -49,22 +49,24 @@ export function Cell({
   destination,
   previewPawn,
   currentPlayer,
-  lockouts,
+  blocked,
   onClick,
 }: CellProps) {
-  const pawnLockoutsP1 = lockouts?.[1].pawn ?? [];
-  const pawnLockoutsP2 = lockouts?.[2].pawn ?? [];
-  const tileLockouts = tile && !tile.scored ? (lockouts?.[tile.player].tiles[tile.id] ?? []) : [];
-  const indicators = isPawn
-    ? [...new Set([...pawnLockoutsP1, ...pawnLockoutsP2])].map((dir) => ({
-        dir,
-        fill: !pawnLockoutsP1.includes(dir)
-          ? "fill-board-player2-tile"
-          : !pawnLockoutsP2.includes(dir)
+  const indicators = new Map<Direction, string>();
+  for (const { player, action } of blocked) {
+    if (isPawn && action.type === "vote") {
+      indicators.set(
+        action.direction,
+        indicators.has(action.direction)
+          ? "fill-board-lockout"
+          : player === 1
             ? "fill-board-player1-tile"
-            : "fill-board-lockout",
-      }))
-    : tileLockouts.map((dir) => ({ dir, fill: "fill-board-lockout" }));
+            : "fill-board-player2-tile",
+      );
+    } else if (action.type === "moveTile" && tile?.player === player && tile.id === action.tileId) {
+      indicators.set(action.direction, "fill-board-lockout");
+    }
+  }
 
   const highlight = currentPlayer === 1 ? "bg-board-player1-pending" : "bg-board-player2-pending";
   const background = () => {
@@ -107,7 +109,7 @@ export function Cell({
           <span className={`size-6 rounded-full ${isPawn ? "bg-foreground" : highlight}`} />
         </span>
       )}
-      {indicators.map(({ dir, fill }) => (
+      {[...indicators].map(([dir, fill]) => (
         <svg
           key={dir}
           className={`absolute z-10 ${arrows[dir].style}`}

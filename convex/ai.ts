@@ -1,8 +1,8 @@
 import { generateText, Output } from "ai";
 import { z } from "zod/v4";
-import { chooseAction, type Attempt, type Policy, type StrategicPlan } from "~/lib/ai";
-import { TILE_IDS, type GameState } from "~/lib/engine";
-import { JEV_MODEL, predictHumanActions, stateForModels } from "~/lib/jev";
+import { chooseAction, type Attempt, type Policy, type StrategicPlan } from "../lib/ai";
+import { TILE_IDS, type GameState } from "../lib/engine";
+import { JEV_MODEL, predictHumanActions, stateForModels } from "../lib/jev";
 const PLANNER_MODEL = "openai/gpt-6-luna";
 type AIPlan = StrategicPlan & { createdTurn: number };
 async function maybeReplan(

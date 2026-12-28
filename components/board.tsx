@@ -44,7 +44,7 @@ export function Board({
         isPawn={isPawn}
         tile={tile}
         currentPlayer={currentPlayer}
-        lockouts={state.lockouts}
+        blocked={state.blocked}
         selected={!!piece && piece === selectedPiece}
         pending={isPending}
         destination={!!action}

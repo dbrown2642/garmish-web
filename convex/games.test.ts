@@ -209,7 +209,9 @@ describe("game seats and actions", () => {
     let game = await t.query(api.games.getGame, { gameId });
     expect(game?.turnNumber).toBe(0);
     expect(game?.attemptNumber).toBe(1);
-    expect(game?.lockouts?.[1].pawn).toEqual(["U"]);
+    expect(game?.blocked.filter((b) => b.player === 1).map((b) => b.action.direction)).toEqual([
+      "U",
+    ]);
     await host.mutation(api.games.submitAction, {
       gameId,
       attemptNumber: 1,
@@ -223,7 +225,10 @@ describe("game seats and actions", () => {
     game = await t.query(api.games.getGame, { gameId });
     expect(game?.turnNumber).toBe(0);
     expect(game?.attemptNumber).toBe(2);
-    expect(game?.lockouts?.[1].pawn).toEqual(["U", "L"]);
+    expect(game?.blocked.filter((b) => b.player === 1).map((b) => b.action.direction)).toEqual([
+      "U",
+      "L",
+    ]);
     await host.mutation(api.games.submitAction, {
       gameId,
       attemptNumber: 2,
@@ -237,7 +242,7 @@ describe("game seats and actions", () => {
     game = await t.query(api.games.getGame, { gameId });
     expect(game?.turnNumber).toBe(1);
     expect(game?.attemptNumber).toBe(3);
-    expect(game?.lockouts).toBeNull();
+    expect(game?.blocked).toEqual([]);
     const history = await t.query(internal.games.getGameHistory, { gameId, attemptNumber: 3 });
     expect(history.map((attempt) => attempt.outcome)).toEqual([
       "LOCKOUT",
@@ -375,7 +380,7 @@ test("the planner is independent from Jev and disabled plans are discarded", asy
   await host.mutation(api.games.submitAction, {
     gameId,
     attemptNumber: 1,
-    action: legalActions(game, 1)[0],
+    action: legalActions({ ...game, blocked: game.blocked ?? [] }, 1)[0],
   });
   await t.finishAllScheduledFunctions(vi.runAllTimers);
   expect((await t.run((ctx) => ctx.db.get(gameId)))?.aiPlan).toBeUndefined();

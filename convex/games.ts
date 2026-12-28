@@ -1,16 +1,20 @@
 import { getAuthUserId } from "@convex-dev/auth/server";
 import { v } from "convex/values";
-import { chooseAction, describeOutcome, HISTORY_SIZE, POLICIES, type Attempt } from "~/lib/ai";
+import { chooseAction, describeOutcome, HISTORY_SIZE, POLICIES, type Attempt } from "../lib/ai";
 import {
+  ALL_DIRECTIONS,
+  CARDINAL_DIRECTIONS,
   clearExhaustedLockouts,
   createInitialState,
   isLegal,
   resolve,
   RULES_VERSION,
+  TILE_IDS,
   winner,
   type Action,
+  type BlockedMove,
   type GameState,
-} from "~/lib/engine";
+} from "../lib/engine";
 import { internal } from "./_generated/api";
 import type { Doc, Id } from "./_generated/dataModel";
 import type { QueryCtx } from "./_generated/server";
@@ -40,8 +44,30 @@ function activeAI(game: Doc<"games"> | null, attemptNumber: number): game is Cur
   );
 }
 
+function legacyBlocks(game: Doc<"games">) {
+  const moves: BlockedMove[] = [];
+  for (const player of [1, 2] as const) {
+    const locks = game.lockouts?.[player];
+    if (!locks) continue;
+    for (const direction of CARDINAL_DIRECTIONS) {
+      if (locks.pawn?.includes(direction))
+        moves.push({ player, action: { type: "vote", direction } });
+    }
+    for (const tileId of TILE_IDS)
+      for (const direction of ALL_DIRECTIONS) {
+        if (locks.tiles?.[tileId]?.includes(direction))
+          moves.push({ player, action: { type: "moveTile", tileId, direction } });
+      }
+  }
+  return moves;
+}
+
 function gameState(game: Doc<"games">): GameState {
-  return clearExhaustedLockouts({ pawn: game.pawn, tiles: game.tiles, lockouts: game.lockouts });
+  return clearExhaustedLockouts({
+    pawn: game.pawn,
+    tiles: game.tiles,
+    blocked: game.blocked ?? legacyBlocks(game),
+  });
 }
 
 function playerForUser(game: Doc<"games">, userId: Id<"users"> | null): 1 | 2 | null {
@@ -123,6 +149,7 @@ async function finish(
     pending: undefined,
     ...(!ai?.planner && game.aiPlan ? { aiPlan: undefined } : {}),
     scores: undefined,
+    lockouts: undefined,
     winner: undefined,
     rulesVersion: RULES_VERSION,
     attemptNumber: attemptNumber + 1,

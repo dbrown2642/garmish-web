@@ -84,7 +84,7 @@ test("a combined vote into a dead cell locks both directions", () => {
   expect(newState.pawn).toEqual(state.pawn);
   expect(legalActions(newState, 1)).not.toContainEqual(vote("U"));
   expect(legalActions(newState, 2)).not.toContainEqual(vote("R"));
-  expect(state.lockouts).toBeNull();
+  expect(state.blocked).toEqual([]);
 });
 
 test("a tile and pawn arriving together score after movement", () => {
@@ -113,7 +113,7 @@ test("exhausting one player's actions clears the stacked lockouts for both", () 
       )!;
     state = resolve(state, move(1, x), move(2, y)).newState;
   }
-  expect(state.lockouts).toBeNull();
+  expect(state.blocked).toEqual([]);
   expect([score(state, 1), score(state, 2)]).toEqual([2, 1]);
   expect(legalActions(state, 1).length).toBeGreaterThan(0);
   expect(legalActions(state, 2).length).toBeGreaterThan(0);
@@ -130,7 +130,7 @@ test("tile collisions block only the chosen moves until a clean attempt", () => 
   expect(legalActions(newState, 2)).not.toContainEqual(b);
   expect(legalActions(newState, 1)).toContainEqual({ ...a, tileId: "B" });
   const retry = resolve(newState, vote("U"), vote("U")).newState;
-  expect(retry.lockouts).toBeNull();
+  expect(retry.blocked).toEqual([]);
   expect(legalActions(retry, 1)).toContainEqual(a);
 });
 
@@ -159,7 +159,7 @@ test("swapping player ownership and actions preserves the board", () => {
   const swap = (s: GameState) => ({
     ...s,
     tiles: s.tiles.map((t) => ({ ...t, player: t.player === 1 ? (2 as const) : (1 as const) })),
-    lockouts: s.lockouts && { 1: s.lockouts[2], 2: s.lockouts[1] },
+    blocked: s.blocked.map((b) => ({ ...b, player: b.player === 1 ? (2 as const) : (1 as const) })).reverse(),
   });
   const mirror = swap(state);
   for (const a of legalActions(state, 1))

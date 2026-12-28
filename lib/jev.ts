@@ -6,13 +6,12 @@ export const JEV_MODEL = "typesafe-ai/jev";
 
 export function stateForModels(state: GameState, history: Attempt[]) {
   return {
-    role: "Predict Player 1's next simultaneous action in Garmish. Player 1 cannot see Player 2's pending action.",
     rules:
       "Players each vote pawn U/D/L/R or move one own tile one step in 8 directions. Edges wrap on a 5x5 board. Scoring occurs when pawn reaches a tile. Three scored tiles wins. Opposite pawn votes lock out, requiring new moves.",
     pawn: state.pawn,
     score: { 1: score(state, 1), 2: score(state, 2) },
     tiles: state.tiles,
-    lockouts: state.lockouts,
+    lockedMoves: state.blocked,
     recentActions: history.slice(-6).map((attempt) => ({
       human: actionKey(attempt.p1Action),
       opponent: actionKey(attempt.p2Action),

@@ -26,17 +26,12 @@ export type Tile = Readonly<{
   scored: boolean;
 }>;
 
-type Lockouts = {
-  pawn: CardinalDirection[];
-  tiles: Record<TileId, Direction[]>;
-};
-
-export type PlayerLockouts = Record<Player, Lockouts>;
+export type BlockedMove = { player: Player; action: Action };
 
 export type GameState = {
   pawn: Position;
   tiles: Tile[];
-  lockouts: PlayerLockouts | null;
+  blocked: BlockedMove[];
 };
 
 export const BOARD_SIZE = 5;
@@ -44,7 +39,7 @@ export const BOARD_SIZE = 5;
 export function createInitialState(): GameState {
   return {
     pawn: { x: 2, y: 2 },
-    lockouts: null,
+    blocked: [],
     tiles: [
       { id: "A", player: 1, position: { x: 0, y: 1 }, scored: false },
       { id: "B", player: 1, position: { x: 4, y: 1 }, scored: false },
@@ -110,22 +105,22 @@ function isDeadCell(state: GameState, pos: Position) {
 export function legalActions(state: GameState, player: Player): Action[] {
   if (winner(state)) return [];
   const actions: Action[] = [];
-  const locked = state.lockouts?.[player];
+
   for (const direction of CARDINAL_DIRECTIONS) {
-    if (locked?.pawn.includes(direction)) continue;
     if (!isDeadCell(state, applyDirection(state.pawn, direction)))
       actions.push({ type: "vote", direction });
   }
   for (const tile of state.tiles) {
     if (tile.player !== player || tile.scored) continue;
     for (const direction of ALL_DIRECTIONS) {
-      if (locked?.tiles[tile.id].includes(direction)) continue;
       const dest = applyDirection(tile.position, direction);
       if (!state.tiles.some((t) => positionsEqual(t.position, dest)))
         actions.push({ type: "moveTile", tileId: tile.id, direction });
     }
   }
-  return actions;
+  if (!state.blocked.length) return actions;
+  const locked = state.blocked.filter((b) => b.player === player).map((b) => actionKey(b.action));
+  return actions.filter((a) => !locked.includes(actionKey(a)));
 }
 
 export function actionKey(action: Action) {
@@ -134,21 +129,9 @@ export function actionKey(action: Action) {
     : `tile:${action.tileId}:${action.direction}`;
 }
 
-function block(
-  action: Action,
-  previous: Lockouts = { pawn: [], tiles: { A: [], B: [], C: [] } },
-): Lockouts {
-  if (action.type === "vote") return { ...previous, pawn: [...previous.pawn, action.direction] };
-  const { tileId, direction } = action;
-  return {
-    ...previous,
-    tiles: { ...previous.tiles, [tileId]: [...previous.tiles[tileId], direction] },
-  };
-}
-
 export function clearExhaustedLockouts(state: GameState): GameState {
-  if (state.lockouts && (!legalActions(state, 1).length || !legalActions(state, 2).length))
-    return { ...state, lockouts: null };
+  if (state.blocked.length && (!legalActions(state, 1).length || !legalActions(state, 2).length))
+    return { ...state, blocked: [] };
   return state;
 }
 
@@ -174,8 +157,12 @@ export function resolveLegal(state: GameState, p1: Action, p2: Action) {
         p2.type === "moveTile" &&
         positionsEqual(getActionDestination(state, p1, 1), getActionDestination(state, p2, 2));
   if (conflict) {
-    const lockouts = { 1: block(p1, state.lockouts?.[1]), 2: block(p2, state.lockouts?.[2]) };
-    return { newState: clearExhaustedLockouts({ ...state, lockouts }), lockout: true };
+    const blocked: BlockedMove[] = [
+      ...state.blocked,
+      { player: 1, action: p1 },
+      { player: 2, action: p2 },
+    ];
+    return { newState: clearExhaustedLockouts({ ...state, blocked }), lockout: true };
   }
   const tiles = state.tiles.map((tile) => {
     const action = tile.player === 1 ? p1 : p2;
@@ -185,5 +172,5 @@ export function resolveLegal(state: GameState, p1: Action, p2: Action) {
         : tile.position;
     return { ...tile, position, scored: tile.scored || positionsEqual(position, pawn) };
   });
-  return { newState: { pawn, tiles, lockouts: null }, lockout: false };
+  return { newState: { pawn, tiles, blocked: [] }, lockout: false };
 }
