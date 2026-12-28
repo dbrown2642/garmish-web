@@ -18,6 +18,7 @@ export function Game({ gameId }: GameProps) {
   const convexGameId = game?._id;
 
   const submitActionMutation = useMutation(api.games.submitAction);
+  const resume = useMutation(api.games.resumeAI);
   const heartbeat = useMutation(api.games.heartbeat);
 
   const [now, setNow] = useState(() => Date.now());
@@ -83,6 +84,20 @@ export function Game({ gameId }: GameProps) {
 
   const { attemptNumber, opponentLastSeen } = game;
   if (attemptNumber === null) return null;
+  if (game.needsRecovery)
+    return (
+      <button
+        className="cursor-pointer underline"
+        disabled={!connection.isWebSocketConnected}
+        onClick={() =>
+          void resume({ gameId: game._id, attemptNumber }).catch(() =>
+            alert("Could not resume game. Please try again."),
+          )
+        }
+      >
+        Resume AI game
+      </button>
+    );
   return (
     <Play
       key={game._id + ":" + attemptNumber}

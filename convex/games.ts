@@ -87,7 +87,7 @@ async function pendingAction(ctx: QueryCtx, game: Doc<"games">) {
     .first();
 }
 
-async function recentAttempts(
+export async function recentAttempts(
   ctx: QueryCtx,
   gameId: Id<"games">,
   attemptNumber: number,
@@ -249,12 +249,12 @@ export const submitAction = mutation({
     if (attemptNumber !== game.attemptNumber) throw new Error("Stale attempt");
     if (!isLegal(gameState(game), player, action)) throw new Error("Invalid action");
     const pending = await pendingAction(ctx, game);
-    if (pending && pending.player !== player) {
+    if (pending?.player === player) return;
+    if (pending) {
       const [p1, p2] = player === 1 ? [action, pending.action] : [pending.action, action];
       return finish(ctx, game, p1, p2);
     }
     if (game.mode === "ai") {
-      if (pending) return;
       const planner = process.env.AI_PLANNER_ENABLED === "1";
       if (!process.env.AI_GATEWAY_API_KEY || (policy() !== "jev" && !planner))
         return finishLocally(ctx, game, action);
@@ -282,7 +282,7 @@ export const getGame = query({
       ...gameState(game),
       player,
       submitted: pending?.player === player,
-      opponentSubmitted: !!pending && pending.player !== player,
+      needsRecovery: game.mode === "ai" && game.rulesVersion === undefined && pending?.player === 1,
       opponentLastSeen:
         player === 1
           ? (game.player2LastSeen ?? null)
@@ -296,9 +296,17 @@ export const getGame = query({
   },
 });
 
-export const getGameHistory = internalQuery({
+// Pre-versioning AI games did not schedule a fallback when the human confirmed.
+export const resumeAI = mutation({
   args: attemptArgs,
-  handler: (ctx, { gameId, attemptNumber }) => recentAttempts(ctx, gameId, attemptNumber),
+  handler: async (ctx, { gameId, attemptNumber }) => {
+    const game = await ctx.db.get(gameId);
+    if (!activeAI(game, attemptNumber) || game.rulesVersion !== undefined) return;
+    if (playerForUser(game, await getAuthUserId(ctx)) !== 1)
+      throw new Error("Not a player in this game");
+    const pending = await pendingAction(ctx, game);
+    if (pending?.player === 1) await finishLocally(ctx, game, pending.action);
+  },
 });
 
 export const aiContext = internalQuery({

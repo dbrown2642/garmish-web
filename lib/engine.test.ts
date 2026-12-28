@@ -159,7 +159,9 @@ test("swapping player ownership and actions preserves the board", () => {
   const swap = (s: GameState) => ({
     ...s,
     tiles: s.tiles.map((t) => ({ ...t, player: t.player === 1 ? (2 as const) : (1 as const) })),
-    blocked: s.blocked.map((b) => ({ ...b, player: b.player === 1 ? (2 as const) : (1 as const) })).reverse(),
+    blocked: s.blocked
+      .map((b) => ({ ...b, player: b.player === 1 ? (2 as const) : (1 as const) }))
+      .reverse(),
   });
   const mirror = swap(state);
   for (const a of legalActions(state, 1))

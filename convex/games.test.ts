@@ -4,6 +4,7 @@ import { convexTest } from "convex-test";
 import { afterEach, describe, expect, test, vi } from "vitest";
 import { api, internal } from "./_generated/api";
 import type { Id } from "./_generated/dataModel";
+import { recentAttempts } from "./games";
 import schema from "./schema";
 
 import { createInitialState, legalActions, resolve, RULES_VERSION, winner } from "../lib/engine";
@@ -243,7 +244,7 @@ describe("game seats and actions", () => {
     expect(game?.turnNumber).toBe(1);
     expect(game?.attemptNumber).toBe(3);
     expect(game?.blocked).toEqual([]);
-    const history = await t.query(internal.games.getGameHistory, { gameId, attemptNumber: 3 });
+    const history = await t.run((ctx) => recentAttempts(ctx, gameId, 3));
     expect(history.map((attempt) => attempt.outcome)).toEqual([
       "LOCKOUT",
       "LOCKOUT",
@@ -272,11 +273,11 @@ describe("game seats and actions", () => {
       action: { type: "vote", direction: "R" },
     });
     const view = await host.query(api.games.getGame, { gameId });
-    expect(view).toMatchObject({ player: 1, submitted: false, opponentSubmitted: true });
+    expect(view).toMatchObject({ player: 1, submitted: false });
     expect(view).not.toHaveProperty("pending");
     expect(view).not.toHaveProperty("action");
     expect(await t.run((ctx) => ctx.db.query("attempts").collect())).toHaveLength(13);
-    const history = await t.query(internal.games.getGameHistory, { gameId, attemptNumber: 13 });
+    const history = await t.run((ctx) => recentAttempts(ctx, gameId, 13));
     expect(history).toHaveLength(12);
     expect(history[0].p1Action.direction).toBe("D");
     expect(history[11].p2Action.direction).toBe("R");
@@ -321,7 +322,7 @@ describe("game seats and actions", () => {
       });
     });
     await host.mutation(api.games.submitAction, { gameId, attemptNumber: 1, action: right });
-    const history = await t.query(internal.games.getGameHistory, { gameId, attemptNumber: 2 });
+    const history = await t.run((ctx) => recentAttempts(ctx, gameId, 2));
     expect(history).toMatchObject([
       { p1Action: up, p2Action: right },
       { p1Action: right, p2Action: up },
@@ -403,4 +404,51 @@ test("simultaneous submissions produce a single completed pair", async () => {
   const rows = await t.run((ctx) => ctx.db.query("attempts").collect());
   expect(rows).toHaveLength(1);
   expect(rows[0]).toMatchObject({ ...args, p1Action, p2Action });
+});
+
+test("a second tab cannot replace a confirmed move", async () => {
+  const t = makeTest(),
+    host = await player(t),
+    guest = await player(t);
+  const gameId = await host.mutation(api.games.createGame, { mode: "pvp" });
+  await guest.mutation(api.games.joinGame, { gameId });
+  const args = { gameId, attemptNumber: 0 };
+  const first = { type: "vote", direction: "U" } as const;
+  await host.mutation(api.games.submitAction, { ...args, action: first });
+  await host.mutation(api.games.submitAction, {
+    ...args,
+    action: { type: "vote", direction: "R" },
+  });
+  await guest.mutation(api.games.submitAction, { ...args, action: first });
+  expect((await host.query(api.games.getGame, { gameId }))?.pawn).toEqual({ x: 2, y: 0 });
+});
+
+test("only the host can resume a stranded legacy AI move, once", async () => {
+  const t = makeTest(),
+    host = await player(t),
+    guest = await player(t);
+  const gameId = await host.mutation(api.games.createGame, { mode: "ai" });
+  const args = { gameId, attemptNumber: 1 };
+  const action = { type: "vote", direction: "R" } as const;
+  await t.run(async (ctx) => {
+    await ctx.db.patch(gameId, {
+      rulesVersion: undefined,
+      attemptNumber: 1,
+      blocked: undefined,
+      lockouts: {
+        1: { pawn: ["U"], tiles: { A: [], B: [], C: [] } },
+        2: { pawn: ["D"], tiles: { A: [], B: [], C: [] } },
+      },
+    });
+    await ctx.db.insert("actions", { ...args, turnNumber: 0, player: 1, action });
+  });
+  const view = await host.query(api.games.getGame, { gameId });
+  expect(view?.needsRecovery).toBe(true);
+  expect(view?.blocked).toHaveLength(2);
+  await expect(guest.mutation(api.games.resumeAI, args)).rejects.toThrow("Not a player");
+  await host.mutation(api.games.resumeAI, args);
+  await host.mutation(api.games.resumeAI, args);
+  expect(await t.run((ctx) => ctx.db.query("attempts").collect())).toMatchObject([
+    { p1Action: action, attemptNumber: 1 },
+  ]);
 });
