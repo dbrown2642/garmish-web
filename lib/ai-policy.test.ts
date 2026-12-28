@@ -59,9 +59,13 @@ describe("AI decision policy", () => {
   test("matrix values an immediate win above a non-winning move", () => {
     const state = createInitialState();
 
-    state.tiles.find((tile) => tile.player === 2 && tile.id === "A")!.scored = true;
-    state.tiles.find((tile) => tile.player === 2 && tile.id === "B")!.scored = true;
-    state.tiles.find((tile) => tile.player === 2 && tile.id === "C")!.position = { x: 2, y: 1 };
+    state.tiles = state.tiles.map((tile) =>
+      tile.player === 1
+        ? tile
+        : tile.id === "C"
+          ? { ...tile, position: { x: 2, y: 1 } }
+          : { ...tile, scored: true },
+    );
     const matrix = buildMoveMatrix(state, 2);
     const opponentIndex = matrix.opponentActions.findIndex(
       (action) => action.type === "moveTile" && action.tileId === "A" && action.direction === "U",

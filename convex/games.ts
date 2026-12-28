@@ -3,9 +3,9 @@ import { v } from "convex/values";
 import { HISTORY_SIZE } from "~/lib/ai-policy";
 import type { Player } from "~/lib/engine";
 import {
-  actionKey,
   clearExhaustedLockouts,
   createInitialState,
+  isLegal,
   legalActions,
   resolve,
   winner,
@@ -67,8 +67,7 @@ async function submit(
   plan?: Doc<"games">["aiPlan"] | null,
 ) {
   const state = gameState(game);
-  if (!legalActions(state, player).some((valid) => actionKey(valid) === actionKey(action)))
-    throw new Error("Invalid action");
+  if (!isLegal(state, player, action)) throw new Error("Invalid action");
   const gameId = game._id;
   const attemptNumber = game.attemptNumber!;
   const pending = await pendingAction(ctx, game);

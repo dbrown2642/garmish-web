@@ -1,6 +1,7 @@
 import { describe, expect, test } from "vitest";
 import {
   createInitialState,
+  isLegal,
   legalActions,
   resolve,
   score,
@@ -135,11 +136,35 @@ test("tile collisions block only the chosen moves until a clean attempt", () => 
 
 test("the third score ends play for both players", () => {
   const state = createInitialState();
-  state.tiles[0].scored = true;
-  state.tiles[1].scored = true;
-  state.tiles[2].position = { x: 2, y: 0 };
+  state.tiles[0] = { ...state.tiles[0], scored: true };
+  state.tiles[1] = { ...state.tiles[1], scored: true };
+  state.tiles[2] = { ...state.tiles[2], position: { x: 2, y: 0 } };
   const { newState } = resolve(state, vote("U"), vote("U"));
   expect(winner(newState)).toBe(1);
   expect(legalActions(newState, 1)).toEqual([]);
   expect(legalActions(newState, 2)).toEqual([]);
+});
+
+test("checked resolution rejects occupied destinations and locked votes", () => {
+  const state = createInitialState();
+  const illegal = { type: "moveTile", tileId: "A", direction: "L" } as const;
+  expect(isLegal(state, 1, illegal)).toBe(false);
+  expect(() => resolve(state, illegal, vote("U"))).toThrow("Invalid action");
+  const locked = resolve(state, vote("U"), vote("D")).newState;
+  expect(() => resolve(locked, vote("U"), vote("L"))).toThrow("Invalid action");
+});
+
+test("swapping player ownership and actions preserves the board", () => {
+  const state = createInitialState();
+  const swap = (s: GameState) => ({
+    ...s,
+    tiles: s.tiles.map((t) => ({ ...t, player: t.player === 1 ? (2 as const) : (1 as const) })),
+    lockouts: s.lockouts && { 1: s.lockouts[2], 2: s.lockouts[1] },
+  });
+  const mirror = swap(state);
+  for (const a of legalActions(state, 1))
+    for (const b of legalActions(state, 2)) {
+      expect(resolve(mirror, b, a).newState).toEqual(swap(resolve(state, a, b).newState));
+    }
+  expect(state).toEqual(createInitialState());
 });

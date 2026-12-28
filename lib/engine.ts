@@ -1,3 +1,5 @@
+export const RULES_VERSION = 1;
+
 export type Player = 1 | 2;
 
 export const CARDINAL_DIRECTIONS = ["U", "D", "L", "R"] as const;
@@ -9,20 +11,20 @@ export type Direction = (typeof ALL_DIRECTIONS)[number];
 export type TileId = (typeof TILE_IDS)[number];
 
 export type Position = {
-  x: number;
-  y: number;
+  readonly x: number;
+  readonly y: number;
 };
 
 export type Action =
   | { type: "vote"; direction: CardinalDirection }
   | { type: "moveTile"; tileId: TileId; direction: Direction };
 
-export type Tile = {
+export type Tile = Readonly<{
   id: TileId;
   player: Player;
   position: Position;
   scored: boolean;
-};
+}>;
 
 type Lockouts = {
   pawn: CardinalDirection[];
@@ -65,11 +67,11 @@ const DIRECTION_VECTORS: Record<Direction, Position> = {
   DR: { x: 1, y: 1 },
 };
 
-export function wrap(n: number): number {
+function wrap(n: number): number {
   return ((n % BOARD_SIZE) + BOARD_SIZE) % BOARD_SIZE;
 }
 
-export function applyDirection(pos: Position, dir: Direction): Position {
+function applyDirection(pos: Position, dir: Direction): Position {
   const vec = DIRECTION_VECTORS[dir];
   return {
     x: wrap(pos.x + vec.x),
@@ -81,17 +83,13 @@ export function positionsEqual(a: Position, b: Position): boolean {
   return a.x === b.x && a.y === b.y;
 }
 
-export function getActionDestination(
-  state: GameState,
-  action: Action,
-  player: Player,
-): Position | null {
+export function getActionDestination(state: GameState, action: Action, player: Player): Position {
   if (action.type === "vote") {
     return applyDirection(state.pawn, action.direction);
   }
 
   const tile = state.tiles.find((t) => t.id === action.tileId && t.player === player && !t.scored);
-  if (!tile) return null;
+  if (!tile) throw new Error("Tile unavailable");
   return applyDirection(tile.position, action.direction);
 }
 
@@ -154,8 +152,18 @@ export function clearExhaustedLockouts(state: GameState): GameState {
   return state;
 }
 
-// Both actions must be legal on the same starting board.
+export function isLegal(state: GameState, player: Player, action: Action) {
+  const key = actionKey(action);
+  return legalActions(state, player).some((candidate) => actionKey(candidate) === key);
+}
+
 export function resolve(state: GameState, p1: Action, p2: Action) {
+  if (!isLegal(state, 1, p1) || !isLegal(state, 2, p2)) throw new Error("Invalid action");
+  return resolveLegal(state, p1, p2);
+}
+
+// For simulations over pairs already drawn from legalActions.
+export function resolveLegal(state: GameState, p1: Action, p2: Action) {
   let pawn = state.pawn;
   if (p1.type === "vote") pawn = applyDirection(pawn, p1.direction);
   if (p2.type === "vote") pawn = applyDirection(pawn, p2.direction);
@@ -164,7 +172,7 @@ export function resolve(state: GameState, p1: Action, p2: Action) {
       ? positionsEqual(pawn, state.pawn) || isDeadCell(state, pawn)
       : p1.type === "moveTile" &&
         p2.type === "moveTile" &&
-        positionsEqual(getActionDestination(state, p1, 1)!, getActionDestination(state, p2, 2)!);
+        positionsEqual(getActionDestination(state, p1, 1), getActionDestination(state, p2, 2));
   if (conflict) {
     const lockouts = { 1: block(p1, state.lockouts?.[1]), 2: block(p2, state.lockouts?.[2]) };
     return { newState: clearExhaustedLockouts({ ...state, lockouts }), lockout: true };

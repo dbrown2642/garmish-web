@@ -2,7 +2,7 @@ import {
   actionKey,
   BOARD_SIZE,
   legalActions,
-  resolve,
+  resolveLegal,
   score,
   winner,
   type Action,
@@ -69,7 +69,8 @@ export function buildMoveMatrix(
   const opponentActions = legalActions(state, opponent);
   const payoffs = actions.map((action) =>
     opponentActions.map((reply) => {
-      const result = player === 1 ? resolve(state, action, reply) : resolve(state, reply, action);
+      const result =
+        player === 1 ? resolveLegal(state, action, reply) : resolveLegal(state, reply, action);
       // A lockout changes the available moves but does not advance the board turn.
       let value = evaluateState(result.newState, player) - (result.lockout ? 2 : 0);
       if (plan?.targetTile && plan.goal !== "defend") {
