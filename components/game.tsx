@@ -71,17 +71,7 @@ export function Game({ gameId }: GameProps) {
     );
   }
 
-  // Winner screen
   const won = winner(game);
-  if (won) {
-    return (
-      <div className="flex flex-col items-center gap-4">
-        <h2 className="font-serif font-semibold uppercase">Winner: Player {won}</h2>
-        <NewGameButton />
-      </div>
-    );
-  }
-
   const { attemptNumber, opponentLastSeen } = game;
   if (attemptNumber === null) return null;
   if (game.needsRecovery)
@@ -105,6 +95,16 @@ export function Game({ gameId }: GameProps) {
       currentPlayer={game.player}
       connected={connection.isWebSocketConnected}
       submitted={game.submitted}
+      result={
+        won ? (
+          <div className="flex flex-col items-center gap-4">
+            <h2 aria-live="polite" className="font-serif font-semibold uppercase">
+              Winner: Player {won}
+            </h2>
+            <NewGameButton />
+          </div>
+        ) : null
+      }
       opponentOnline={
         game.mode === "ai" ? null : opponentLastSeen !== null && now - opponentLastSeen < 35000
       }

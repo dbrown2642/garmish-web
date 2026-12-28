@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useState, type ReactElement } from "react";
 import { legalActions, type Action, type GameState, type Player, type TileId } from "~/lib/engine";
 import { Board } from "./board";
 
@@ -7,6 +7,7 @@ type PlayProps = {
   currentPlayer: Player;
   connected: boolean;
   submitted: boolean;
+  result: ReactElement | null;
   opponentOnline: boolean | null;
   submit: (action: Action) => Promise<void>;
 };
@@ -16,6 +17,7 @@ export function Play({
   currentPlayer,
   connected,
   submitted,
+  result,
   opponentOnline,
   submit,
 }: PlayProps) {
@@ -54,7 +56,7 @@ export function Play({
         You are Player {currentPlayer}
       </div>
 
-      {opponentOnline !== null && (
+      {!result && opponentOnline !== null && (
         <p className="mb-3 text-sm" role="status">
           Opponent joined · {opponentOnline ? "online" : "offline"}
         </p>
@@ -67,57 +69,59 @@ export function Play({
           availableActions={available}
           selectedPiece={selectedPiece}
           pendingAction={pendingAction}
-          disabled={submitted || submitting}
+          disabled={!!result || submitted || submitting}
           onSelect={setChoice}
         />
       </div>
 
-      <div>
-        {status === "failed" && <p role="alert">Could not submit. Please try again.</p>}
-        {!pendingAction && !selectedPiece && !submitted && (
-          <p className="text-foreground cursor-default px-2 py-0.5 text-lg uppercase">
-            Make your move
-          </p>
-        )}
-
-        {submitted && (
-          <p className="text-foreground cursor-default px-2 py-0.5 text-lg uppercase">
-            {opponentOnline === null ? "AI is thinking..." : "Waiting for opponent"}
-          </p>
-        )}
-
-        <div className="flex flex-col gap-2">
-          {(pendingAction || selectedPiece) && !submitted && (
-            <button
-              onClick={() => {
-                setChoice(null);
-                setStatus("idle");
-              }}
-              disabled={submitting}
-              className={`border-foreground bg-background hover:text-background cursor-pointer px-2 py-0.5 text-lg ${
-                currentPlayer === 1
-                  ? "text-board-player1-tile hover:bg-board-player1-pending"
-                  : "text-board-player2-tile hover:bg-board-player2-pending"
-              }`}
-            >
-              RESET
-            </button>
+      {result ?? (
+        <div>
+          {status === "failed" && <p role="alert">Could not submit. Please try again.</p>}
+          {!pendingAction && !selectedPiece && !submitted && (
+            <p className="text-foreground cursor-default px-2 py-0.5 text-lg uppercase">
+              Make your move
+            </p>
           )}
-          {pendingAction && !submitted && (
-            <button
-              onClick={handleConfirm}
-              disabled={submitting || !connected}
-              className={`text-background cursor-pointer px-2 py-0.5 text-2xl ${
-                currentPlayer === 1
-                  ? "bg-board-player1-tile hover:bg-board-player1-pending border-board-player1-tile"
-                  : "bg-board-player2-tile hover:bg-board-player2-pending border-board-player2-tile"
-              }`}
-            >
-              CONFIRM
-            </button>
+
+          {submitted && (
+            <p className="text-foreground cursor-default px-2 py-0.5 text-lg uppercase">
+              {opponentOnline === null ? "AI is thinking..." : "Waiting for opponent"}
+            </p>
           )}
+
+          <div className="flex flex-col gap-2">
+            {(pendingAction || selectedPiece) && !submitted && (
+              <button
+                onClick={() => {
+                  setChoice(null);
+                  setStatus("idle");
+                }}
+                disabled={submitting}
+                className={`border-foreground bg-background hover:text-background cursor-pointer px-2 py-0.5 text-lg ${
+                  currentPlayer === 1
+                    ? "text-board-player1-tile hover:bg-board-player1-pending"
+                    : "text-board-player2-tile hover:bg-board-player2-pending"
+                }`}
+              >
+                RESET
+              </button>
+            )}
+            {pendingAction && !submitted && (
+              <button
+                onClick={handleConfirm}
+                disabled={submitting || !connected}
+                className={`text-background cursor-pointer px-2 py-0.5 text-2xl ${
+                  currentPlayer === 1
+                    ? "bg-board-player1-tile hover:bg-board-player1-pending border-board-player1-tile"
+                    : "bg-board-player2-tile hover:bg-board-player2-pending border-board-player2-tile"
+                }`}
+              >
+                CONFIRM
+              </button>
+            )}
+          </div>
         </div>
-      </div>
+      )}
     </div>
   );
 }
