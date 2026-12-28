@@ -1,4 +1,4 @@
-import { buildMoveMatrix, sampleAction, type Policy } from "../lib/ai-policy";
+import { buildMoveMatrix, observedActions, sampleAction, type Policy } from "../lib/ai-policy";
 import {
   actionKey,
   createInitialState,
@@ -53,7 +53,7 @@ function chooseMove(
   state: GameState,
   player: Player,
   opponent: Opponent,
-  observed: Record<string, number>,
+  history: Action[],
   random: () => number,
   conditional: ReadonlyMap<string, Record<string, number>>,
 ): Action {
@@ -65,15 +65,12 @@ function chooseMove(
     const pool = preferred.length && random() < 0.85 ? preferred : actions;
     return pool[Math.floor(random() * pool.length)];
   }
+  const matrix = buildMoveMatrix(state, player);
+  const observed = observedActions(history, matrix.opponentActions);
   if (opponent === "adaptive-conditional") {
-    return sampleAction(
-      buildMoveMatrix(state, player),
-      "adaptive",
-      conditional.get(stateKey(state)) ?? observed,
-      random,
-    );
+    return sampleAction(matrix, "adaptive", conditional.get(stateKey(state)) ?? observed, random);
   }
-  return sampleAction(buildMoveMatrix(state, player), opponent, observed, random);
+  return sampleAction(matrix, opponent, observed, random);
 }
 
 function play(p1: Opponent, p2: Opponent, gameSeed: number, trace = false): Result {
@@ -83,7 +80,7 @@ function play(p1: Opponent, p2: Opponent, gameSeed: number, trace = false): Resu
   let lockouts = 0;
   let repeated = 0;
   const visits = new Map<string, number>();
-  const observed: [Record<string, number>, Record<string, number>] = [{}, {}];
+  const history: [Action[], Action[]] = [[], []];
   const conditional: [Map<string, Record<string, number>>, Map<string, Record<string, number>>] = [
     new Map(),
     new Map(),
@@ -92,17 +89,17 @@ function play(p1: Opponent, p2: Opponent, gameSeed: number, trace = false): Resu
     const key = stateKey(state);
     if (visits.has(key)) repeated++;
     visits.set(key, (visits.get(key) ?? 0) + 1);
-    const p1Move = chooseMove(state, 1, p1, observed[1], p1Random, conditional[1]);
-    const p2Move = chooseMove(state, 2, p2, observed[0], p2Random, conditional[0]);
+    const p1Move = chooseMove(state, 1, p1, history[1], p1Random, conditional[1]);
+    const p2Move = chooseMove(state, 2, p2, history[0], p2Random, conditional[0]);
     const result = resolve(state, p1Move, p2Move);
     if (trace)
       console.log(
         `${attempt + 1}\t${state.pawn.x},${state.pawn.y}\t${score(state, 1)}-${score(state, 2)}\t${actionKey(p1Move)}\t${actionKey(p2Move)}\t${result.lockout ? "lockout" : "move"}\t${visits.get(key)}`,
       );
     if (result.lockout) lockouts++;
-    observed[0][actionKey(p1Move)] = (observed[0][actionKey(p1Move)] ?? 0) + 1;
-    observed[1][actionKey(p2Move)] = (observed[1][actionKey(p2Move)] ?? 0) + 1;
     for (const [index, move] of [p1Move, p2Move].entries()) {
+      history[index].push(move);
+      if ((index === 0 ? p2 : p1) !== "adaptive-conditional") continue;
       const counts = conditional[index].get(key) ?? {};
       counts[actionKey(move)] = (counts[actionKey(move)] ?? 0) + 1;
       conditional[index].set(key, counts);

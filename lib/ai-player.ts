@@ -1,7 +1,13 @@
 import { experimental_evaluate as evaluate, generateText, Output } from "ai";
 import { z } from "zod/v4";
-import { buildMoveMatrix, sampleAction, type Policy } from "./ai-policy";
-import type { Action, GameState, TileId } from "./engine";
+import {
+  buildMoveMatrix,
+  observedActions,
+  sampleAction,
+  type Policy,
+  type StrategicPlan,
+} from "./ai-policy";
+import type { Action, GameState } from "./engine";
 import { actionKey, score } from "./engine";
 
 export type GameHistory = Array<{
@@ -10,12 +16,7 @@ export type GameHistory = Array<{
   outcome: string;
 }>;
 
-export type AIPlan = {
-  goal: "attack" | "defend" | "reposition";
-  targetTile: TileId | null;
-  opponentStyle: "votes" | "tiles" | "mixed";
-  createdTurn: number;
-};
+type AIPlan = StrategicPlan & { createdTurn: number };
 
 function stateForModels(state: GameState, history: GameHistory) {
   return {
@@ -24,12 +25,7 @@ function stateForModels(state: GameState, history: GameHistory) {
       "Players each vote pawn U/D/L/R or move one own tile one step in 8 directions. Edges wrap on a 5x5 board. Scoring occurs when pawn reaches a tile. Three scored tiles wins. Opposite pawn votes lock out, requiring new moves.",
     pawn: state.pawn,
     score: { 1: score(state, 1), 2: score(state, 2) },
-    tiles: state.tiles.map((tile) => ({
-      player: tile.player,
-      id: tile.id,
-      position: tile.position,
-      scored: tile.scored,
-    })),
+    tiles: state.tiles,
     lockouts: state.lockouts,
     recentActions: history.slice(-6).map((attempt) => ({
       human: actionKey(attempt.p1Action),
@@ -72,16 +68,6 @@ async function predictHumanActions(
     console.warn("Jev prediction failed; using a uniform opponent model", error);
     return undefined;
   }
-}
-
-function observedHumanActions(history: GameHistory, actions: Action[]): Record<string, number> {
-  const legal = new Set(actions.map(actionKey));
-  const counts: Record<string, number> = {};
-  for (const [index, attempt] of history.slice(-12).entries()) {
-    const key = actionKey(attempt.p1Action);
-    if (legal.has(key)) counts[key] = (counts[key] ?? 0) + 1 + index / 12;
-  }
-  return counts;
 }
 
 async function maybeReplan(
@@ -131,7 +117,10 @@ export async function generateAIMove(
     configured === "safe" || configured === "greedy" || configured === "uniform"
       ? configured
       : "adaptive";
-  const observed = observedHumanActions(history, matrix.opponentActions);
+  const observed = observedActions(
+    history.map((h) => h.p1Action),
+    matrix.opponentActions,
+  );
   const observedTotal = Object.values(observed).reduce((sum, count) => sum + count, 0);
   const jev =
     configured === "jev"

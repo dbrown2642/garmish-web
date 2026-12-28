@@ -8,12 +8,14 @@ import {
   type Action,
   type GameState,
   type Player,
+  type Position,
+  type TileId,
 } from "./engine";
 
 export type Policy = "uniform" | "greedy" | "safe" | "adaptive";
 export type StrategicPlan = {
   goal: "attack" | "defend" | "reposition";
-  targetTile: "A" | "B" | "C" | null;
+  targetTile: TileId | null;
   opponentStyle: "votes" | "tiles" | "mixed";
 };
 export type MoveMatrix = {
@@ -22,10 +24,22 @@ export type MoveMatrix = {
   payoffs: number[][];
 };
 
+export const HISTORY_SIZE = 12;
+
+export function observedActions(history: Action[], actions: Action[]): Record<string, number> {
+  const legal = new Set(actions.map(actionKey));
+  const counts: Record<string, number> = {};
+  for (const [index, action] of history.slice(-HISTORY_SIZE).entries()) {
+    const key = actionKey(action);
+    if (legal.has(key)) counts[key] = (counts[key] ?? 0) + 1 + index / HISTORY_SIZE;
+  }
+  return counts;
+}
+
 const OPPONENT_MIX = 0.25;
 const SAFETY_ALLOWANCE = 24;
 
-function distance(a: { x: number; y: number }, b: { x: number; y: number }): number {
+function distance(a: Position, b: Position): number {
   const dx = Math.abs(a.x - b.x);
   const dy = Math.abs(a.y - b.y);
   return Math.min(dx, BOARD_SIZE - dx) + Math.min(dy, BOARD_SIZE - dy);
@@ -33,8 +47,8 @@ function distance(a: { x: number; y: number }, b: { x: number; y: number }): num
 
 export function evaluateState(state: GameState, player: Player): number {
   const opponent = player === 1 ? 2 : 1;
-  if (winner(state) === player) return 10000;
-  if (winner(state) === opponent) return -10000;
+  const won = winner(state);
+  if (won) return won === player ? 10000 : -10000;
   let value = 300 * (score(state, player) - score(state, opponent));
   for (const tile of state.tiles) {
     if (tile.scored) continue;
@@ -42,12 +56,6 @@ export function evaluateState(state: GameState, player: Player): number {
     value += (tile.player === player ? 1 : -1) * 9 * proximity;
   }
   value += 0.5 * (legalActions(state, player).length - legalActions(state, opponent).length);
-  const lockouts = state.lockouts;
-  if (lockouts) {
-    const count = (seat: Player) =>
-      lockouts[seat].pawn.length + Object.values(lockouts[seat].tiles).flat().length;
-    value += 3 * (count(opponent) - count(player));
-  }
   return value;
 }
 

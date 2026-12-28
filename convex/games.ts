@@ -1,5 +1,6 @@
 import { getAuthUserId } from "@convex-dev/auth/server";
 import { v } from "convex/values";
+import { HISTORY_SIZE } from "~/lib/ai-policy";
 import type { Player } from "~/lib/engine";
 import {
   actionKey,
@@ -244,7 +245,7 @@ export const getGameHistory = internalQuery({
       .withIndex("by_game_attempt", (q) =>
         q
           .eq("gameId", gameId)
-          .gte("attemptNumber", Math.max(0, attemptNumber - 12))
+          .gte("attemptNumber", Math.max(0, attemptNumber - HISTORY_SIZE))
           .lt("attemptNumber", attemptNumber),
       )
       .collect();

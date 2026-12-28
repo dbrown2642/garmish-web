@@ -4,6 +4,7 @@ import {
   chooseDistribution,
   evaluateState,
   normalizePrediction,
+  observedActions,
   sampleAction,
   type MoveMatrix,
 } from "./ai-policy";
@@ -86,4 +87,10 @@ describe("AI decision policy", () => {
       ),
     ).toBe(10000);
   });
+});
+
+test("observations ignore old and illegal moves and weight recent moves more", () => {
+  const [up, down, left, right] = legalActions(createInitialState(), 1);
+  const counts = observedActions([left, up, ...Array(10).fill(right), down], [up, down, left]);
+  expect(counts).toEqual({ "vote:U": 1, "vote:D": 1 + 11 / 12 });
 });
