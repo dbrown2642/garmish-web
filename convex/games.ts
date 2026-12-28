@@ -1,13 +1,12 @@
 import { getAuthUserId } from "@convex-dev/auth/server";
 import { v } from "convex/values";
-import { HISTORY_SIZE } from "~/lib/ai-policy";
-import type { Player } from "~/lib/engine";
+import { chooseAction, describeOutcome, HISTORY_SIZE, POLICIES, type Attempt } from "~/lib/ai";
 import {
   clearExhaustedLockouts,
   createInitialState,
   isLegal,
-  legalActions,
   resolve,
+  RULES_VERSION,
   winner,
   type Action,
   type GameState,
@@ -23,13 +22,15 @@ import {
   query,
   type MutationCtx,
 } from "./_generated/server";
-import { actionValidator, aiPlanValidator } from "./schema";
+import { actionValidator, aiMetadata, aiPlanValidator } from "./schema";
 
-function currentGame(game: Doc<"games">): boolean {
+const attemptArgs = { gameId: v.id("games"), attemptNumber: v.number() };
+type CurrentGame = Doc<"games"> & { attemptNumber: number };
+
+function currentGame(game: Doc<"games">): game is CurrentGame {
   return game.player1UserId !== undefined && game.attemptNumber !== undefined;
 }
-
-function activeAI(game: Doc<"games"> | null, attemptNumber: number): game is Doc<"games"> {
+function activeAI(game: Doc<"games"> | null, attemptNumber: number): game is CurrentGame {
   return (
     !!game &&
     currentGame(game) &&
@@ -50,7 +51,8 @@ function playerForUser(game: Doc<"games">, userId: Id<"users"> | null): 1 | 2 | 
   return null;
 }
 
-function pendingAction(ctx: QueryCtx, game: Doc<"games">) {
+async function pendingAction(ctx: QueryCtx, game: Doc<"games">) {
+  if (game.pending || game.rulesVersion !== undefined) return game.pending;
   return ctx.db
     .query("actions")
     .withIndex("by_game_attempt", (q) =>
@@ -59,51 +61,93 @@ function pendingAction(ctx: QueryCtx, game: Doc<"games">) {
     .first();
 }
 
-async function submit(
-  ctx: MutationCtx,
-  game: Doc<"games">,
-  player: Player,
-  action: Action,
-  plan?: Doc<"games">["aiPlan"] | null,
-) {
-  const state = gameState(game);
-  if (!isLegal(state, player, action)) throw new Error("Invalid action");
-  const gameId = game._id;
-  const attemptNumber = game.attemptNumber!;
-  const pending = await pendingAction(ctx, game);
-  if (pending?.player === player) {
-    if (game.mode === "pvp" || player === 1) await ctx.db.patch(pending._id, { action });
-    return;
-  }
-  if (plan) await ctx.db.patch(gameId, { aiPlan: plan });
-  const row = { gameId, turnNumber: game.turnNumber, attemptNumber, player, action };
-  if (!pending) {
-    await ctx.db.insert("actions", row);
-    return;
-  }
-  const { newState, lockout } =
-    player === 1 ? resolve(state, action, pending.action) : resolve(state, pending.action, action);
-  const scored = newState.tiles.find((tile, i) => tile.scored && !state.tiles[i].scored);
-  const { x, y } = newState.pawn;
-  const outcome = lockout
-    ? "LOCKOUT"
-    : `pawn (${x},${y})` + (scored ? `, Player ${scored.player} scored ${scored.id}` : "");
-  await ctx.db.insert("actions", { ...row, outcome });
-  const completed = winner(newState) !== null;
-  await ctx.db.patch(gameId, {
-    ...newState,
-    scores: undefined,
-    winner: undefined,
-    turnNumber: game.turnNumber + (lockout ? 0 : 1),
-    attemptNumber: attemptNumber + 1,
-    status: completed ? "completed" : "active",
-  });
-  if (game.mode === "ai" && !completed) {
-    await ctx.scheduler.runAfter(0, internal.games.executeAIMove, {
-      gameId,
-      attemptNumber: attemptNumber + 1,
+async function recentAttempts(
+  ctx: QueryCtx,
+  gameId: Id<"games">,
+  attemptNumber: number,
+): Promise<Attempt[]> {
+  const start = Math.max(0, attemptNumber - HISTORY_SIZE);
+  const rows = await ctx.db
+    .query("attempts")
+    .withIndex("by_game_attempt", (q) =>
+      q.eq("gameId", gameId).gte("attemptNumber", start).lt("attemptNumber", attemptNumber),
+    )
+    .collect();
+  const history = rows.map(({ p1Action, p2Action, outcome }) => ({ p1Action, p2Action, outcome }));
+  const end = rows[0]?.attemptNumber ?? attemptNumber;
+  if (start === end) return history;
+  // Games started before the attempts table may span both formats.
+  const old = await ctx.db
+    .query("actions")
+    .withIndex("by_game_attempt", (q) =>
+      q.eq("gameId", gameId).gte("attemptNumber", start).lt("attemptNumber", end),
+    )
+    .collect();
+  const legacy: Attempt[] = [];
+  for (let i = 1; i < old.length; i++) {
+    const a = old[i - 1],
+      b = old[i];
+    if (a.attemptNumber !== b.attemptNumber || a.player === b.player) continue;
+    const [p1, p2] = a.player === 1 ? [a, b] : [b, a];
+    legacy.push({
+      p1Action: p1.action,
+      p2Action: p2.action,
+      outcome: a.outcome ?? b.outcome ?? "",
     });
   }
+  return legacy.concat(history);
+}
+
+async function finish(
+  ctx: MutationCtx,
+  game: CurrentGame,
+  p1Action: Action,
+  p2Action: Action,
+  ai?: Doc<"attempts">["ai"],
+) {
+  const state = gameState(game);
+  const { newState, lockout } = resolve(state, p1Action, p2Action);
+  const { attemptNumber, turnNumber } = game;
+  await ctx.db.insert("attempts", {
+    gameId: game._id,
+    attemptNumber,
+    turnNumber,
+    rulesVersion: RULES_VERSION,
+    p1Action,
+    p2Action,
+    outcome: describeOutcome(state, newState, lockout),
+    ai,
+  });
+  await ctx.db.patch(game._id, {
+    ...newState,
+    pending: undefined,
+    ...(!ai?.planner && game.aiPlan ? { aiPlan: undefined } : {}),
+    scores: undefined,
+    winner: undefined,
+    rulesVersion: RULES_VERSION,
+    attemptNumber: attemptNumber + 1,
+    turnNumber: turnNumber + (lockout ? 0 : 1),
+    status: winner(newState) ? "completed" : "active",
+  });
+}
+
+function policy() {
+  const configured = process.env.AI_PLAYER_POLICY;
+  return configured === "jev" ? "jev" : (POLICIES.find((p) => p === configured) ?? "adaptive");
+}
+
+async function finishLocally(ctx: MutationCtx, game: CurrentGame, human: Action) {
+  const history = await recentAttempts(ctx, game._id, game.attemptNumber);
+  const requested = policy();
+  const local = requested === "jev" ? "adaptive" : requested;
+  const move = chooseAction(
+    gameState(game),
+    2,
+    history.map((h) => h.p1Action),
+    Math.random,
+    local,
+  );
+  await finish(ctx, game, human, move, { requested, policy: local, model: null, planner: null });
 }
 
 export const createGame = mutation({
@@ -118,13 +162,11 @@ export const createGame = mutation({
       player2UserId: null,
       player1LastSeen: Date.now(),
       ...initialState,
+      rulesVersion: RULES_VERSION,
       turnNumber: 0,
       attemptNumber: 0,
       status: mode === "ai" ? "active" : "waiting_for_p2",
     });
-    if (mode === "ai") {
-      await ctx.scheduler.runAfter(0, internal.games.executeAIMove, { gameId, attemptNumber: 0 });
-    }
     return gameId;
   },
 });
@@ -178,7 +220,23 @@ export const submitAction = mutation({
     const player = playerForUser(game, userId);
     if (!player) throw new Error("Not a player in this game");
     if (attemptNumber !== game.attemptNumber) throw new Error("Stale attempt");
-    await submit(ctx, game, player, action);
+    if (!isLegal(gameState(game), player, action)) throw new Error("Invalid action");
+    const pending = await pendingAction(ctx, game);
+    if (pending && pending.player !== player) {
+      const [p1, p2] = player === 1 ? [action, pending.action] : [pending.action, action];
+      return finish(ctx, game, p1, p2);
+    }
+    if (game.mode === "ai") {
+      if (pending) return;
+      const planner = process.env.AI_PLANNER_ENABLED === "1";
+      if (!process.env.AI_GATEWAY_API_KEY || (policy() !== "jev" && !planner))
+        return finishLocally(ctx, game, action);
+      const args = { gameId, attemptNumber };
+      await ctx.scheduler.runAfter(0, internal.games.executeAIMove, args);
+      // Scheduled mutations retry transient failures. A late model response loses the race.
+      await ctx.scheduler.runAfter(planner ? 40000 : 8000, internal.games.fallbackAI, args);
+    }
+    await ctx.db.patch(gameId, { pending: { player, action }, rulesVersion: RULES_VERSION });
   },
 });
 
@@ -197,7 +255,7 @@ export const getGame = query({
       ...gameState(game),
       player,
       submitted: pending?.player === player,
-      opponentSubmitted: pending !== null && pending.player !== player,
+      opponentSubmitted: !!pending && pending.player !== player,
       opponentLastSeen:
         player === 1
           ? (game.player2LastSeen ?? null)
@@ -211,74 +269,71 @@ export const getGame = query({
   },
 });
 
-export const executeAIMove = internalAction({
-  args: { gameId: v.id("games"), attemptNumber: v.number() },
-  handler: async (ctx, { gameId, attemptNumber }): Promise<void> => {
-    const game = await ctx.runQuery(internal.games.getGameForAI, { gameId });
-    if (!activeAI(game, attemptNumber)) return;
+export const getGameHistory = internalQuery({
+  args: attemptArgs,
+  handler: (ctx, { gameId, attemptNumber }) => recentAttempts(ctx, gameId, attemptNumber),
+});
 
-    const history = await ctx.runQuery(internal.games.getGameHistory, { gameId, attemptNumber });
-    const { generateAIMove } = await import("~/lib/ai-player");
-    const state = gameState(game);
-    let action: Action;
-    let plan = game.aiPlan ?? null;
-    try {
-      const decision = await generateAIMove(state, history, plan, game.turnNumber);
-      action = decision.move;
-      plan = decision.plan;
-    } catch (error) {
-      console.error("AI move generation failed:", error);
-      const available = legalActions(state, 2);
-      if (available.length === 0) return;
-      action = available[Math.floor(Math.random() * available.length)];
-    }
-    await ctx.runMutation(internal.games.submitAIAction, { gameId, attemptNumber, action, plan });
+export const aiContext = internalQuery({
+  args: attemptArgs,
+  handler: async (ctx, { gameId, attemptNumber }) => {
+    const game = await ctx.db.get(gameId);
+    if (!activeAI(game, attemptNumber) || (await pendingAction(ctx, game))?.player !== 1)
+      return null;
+    // Only public board information and completed attempts may reach the predictor.
+    return {
+      state: gameState(game),
+      turnNumber: game.turnNumber,
+      plan: game.aiPlan ?? null,
+      history: await recentAttempts(ctx, gameId, attemptNumber),
+    };
   },
 });
 
-export const getGameForAI = internalQuery({
-  args: { gameId: v.id("games") },
-  handler: async (ctx, { gameId }) => await ctx.db.get(gameId),
+export const executeAIMove = internalAction({
+  args: attemptArgs,
+  handler: async (ctx, args): Promise<void> => {
+    try {
+      const input = await ctx.runQuery(internal.games.aiContext, args);
+      if (!input) return;
+      const { decide } = await import("./ai");
+      const decision = await decide(
+        input.state,
+        input.history,
+        input.turnNumber,
+        input.plan,
+        policy(),
+      );
+      await ctx.runMutation(internal.games.submitAIAction, { ...args, ...decision });
+    } catch {
+      await ctx.runMutation(internal.games.fallbackAI, args);
+    }
+  },
 });
 
-export const getGameHistory = internalQuery({
-  args: { gameId: v.id("games"), attemptNumber: v.number() },
+export const fallbackAI = internalMutation({
+  args: attemptArgs,
   handler: async (ctx, { gameId, attemptNumber }) => {
-    // Each completed attempt has two rows. Exclude pending choices even if the human moved first.
-    const rows = await ctx.db
-      .query("actions")
-      .withIndex("by_game_attempt", (q) =>
-        q
-          .eq("gameId", gameId)
-          .gte("attemptNumber", Math.max(0, attemptNumber - HISTORY_SIZE))
-          .lt("attemptNumber", attemptNumber),
-      )
-      .collect();
-    const history = [];
-    for (let i = 1; i < rows.length; i += 2) {
-      const first = rows[i - 1],
-        second = rows[i];
-      const [p1, p2] = first.player === 1 ? [first, second] : [second, first];
-      history.push({
-        p1Action: p1.action,
-        p2Action: p2.action,
-        outcome: first.outcome ?? second.outcome ?? "",
-      });
-    }
-    return history;
+    const game = await ctx.db.get(gameId);
+    if (!activeAI(game, attemptNumber)) return;
+    const pending = await pendingAction(ctx, game);
+    if (pending?.player === 1) await finishLocally(ctx, game, pending.action);
   },
 });
 
 export const submitAIAction = internalMutation({
   args: {
-    gameId: v.id("games"),
-    attemptNumber: v.number(),
+    ...attemptArgs,
     action: actionValidator,
-    plan: v.optional(v.union(v.null(), aiPlanValidator)),
+    plan: v.union(v.null(), aiPlanValidator),
+    ai: aiMetadata,
   },
-  handler: async (ctx, { gameId, attemptNumber, action, plan }): Promise<void> => {
+  handler: async (ctx, { gameId, attemptNumber, action, plan, ai }) => {
     const game = await ctx.db.get(gameId);
     if (!activeAI(game, attemptNumber)) return;
-    await submit(ctx, game, 2, action, plan);
+    const pending = await pendingAction(ctx, game);
+    if (pending?.player !== 1) return;
+    await finish(ctx, game, pending.action, action, ai);
+    if (plan) await ctx.db.patch(gameId, { aiPlan: plan });
   },
 });

@@ -7,7 +7,7 @@ import {
   observedActions,
   sampleAction,
   type MoveMatrix,
-} from "./ai-policy";
+} from "./ai";
 import { createInitialState, legalActions, resolve, winner } from "./engine";
 
 describe("AI decision policy", () => {

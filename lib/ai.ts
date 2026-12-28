@@ -12,7 +12,17 @@ import {
   type TileId,
 } from "./engine";
 
-export type Policy = "uniform" | "greedy" | "safe" | "adaptive";
+export const POLICIES = ["uniform", "greedy", "safe", "adaptive"] as const;
+export type Policy = (typeof POLICIES)[number];
+export type Attempt = { p1Action: Action; p2Action: Action; outcome: string };
+
+export function describeOutcome(state: GameState, newState: GameState, lockout: boolean) {
+  const scored = newState.tiles.find((tile, i) => tile.scored && !state.tiles[i].scored);
+  const { x, y } = newState.pawn;
+  return lockout
+    ? "LOCKOUT"
+    : `pawn (${x},${y})` + (scored ? `, Player ${scored.player} scored ${scored.id}` : "");
+}
 export type StrategicPlan = {
   goal: "attack" | "defend" | "reposition";
   targetTile: TileId | null;
@@ -178,8 +188,8 @@ export function chooseDistribution(
 export function sampleAction(
   matrix: MoveMatrix,
   policy: Policy,
-  prediction?: Record<string, number>,
-  random: () => number = Math.random,
+  prediction: Record<string, number> | undefined,
+  random: () => number,
   plan?: StrategicPlan | null,
 ): Action {
   const distribution = chooseDistribution(matrix, policy, prediction, plan);
@@ -190,4 +200,35 @@ export function sampleAction(
     if (choice < 0) return matrix.actions[i];
   }
   return matrix.actions[matrix.actions.length - 1];
+}
+
+export function chooseAction(
+  state: GameState,
+  player: Player,
+  history: Action[],
+  random: () => number,
+  policy: Policy = "adaptive",
+  jev?: Record<string, number>,
+  plan?: StrategicPlan | null,
+) {
+  const matrix = buildMoveMatrix(state, player, plan);
+  const observed = observedActions(history, matrix.opponentActions);
+  const observedTotal = Object.values(observed).reduce((sum, count) => sum + count, 0);
+  const prediction = jev
+    ? Object.fromEntries(
+        matrix.opponentActions.map((action) => {
+          const key = actionKey(action);
+          return [
+            key,
+            0.75 * (jev[key] ?? 0) +
+              0.25 *
+                (observedTotal
+                  ? (observed[key] ?? 0) / observedTotal
+                  : 1 / matrix.opponentActions.length),
+          ];
+        }),
+      )
+    : observed;
+
+  return sampleAction(matrix, policy, prediction, random, plan);
 }

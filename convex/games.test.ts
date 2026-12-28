@@ -1,10 +1,24 @@
 /// <reference types="vite/client" />
 
 import { convexTest } from "convex-test";
-import { describe, expect, test } from "vitest";
+import { afterEach, describe, expect, test, vi } from "vitest";
 import { api, internal } from "./_generated/api";
 import type { Id } from "./_generated/dataModel";
 import schema from "./schema";
+
+import { createInitialState, legalActions, resolve, RULES_VERSION, winner } from "../lib/engine";
+const evaluate = vi.hoisted(() => vi.fn());
+const generateText = vi.hoisted(() => vi.fn());
+vi.mock("ai", () => ({
+  experimental_evaluate: evaluate,
+  generateText,
+  Output: { object: vi.fn() },
+}));
+afterEach(() => {
+  vi.useRealTimers();
+  vi.unstubAllEnvs();
+  vi.resetAllMocks();
+});
 
 const modules = import.meta.glob("./**/!(*.*.*)*.*s");
 
@@ -72,39 +86,95 @@ describe("game seats and actions", () => {
     ).rejects.toThrow("Not a player");
   });
 
-  test("AI actions use the current attempt after a lockout", async () => {
-    const t = makeTest();
-    const host = await player(t);
+  test("a local AI resolves in the submission transaction and replays from history", async () => {
+    vi.stubEnv("AI_GATEWAY_API_KEY", undefined);
+    vi.stubEnv("AI_PLAYER_POLICY", "jev");
+    const t = makeTest(),
+      host = await player(t);
     const gameId = await host.mutation(api.games.createGame, { mode: "ai" });
+    let state = createInitialState();
+    for (let attemptNumber = 0; attemptNumber < 4 && !winner(state); attemptNumber++) {
+      const action = legalActions(state, 1)[0];
+      await host.mutation(api.games.submitAction, { gameId, attemptNumber, action });
+      const view = await host.query(api.games.getGame, { gameId });
+      expect(view?.attemptNumber).toBe(attemptNumber + 1);
+      const row = await t.run((ctx) => ctx.db.query("attempts").order("desc").first());
+      if (!row) throw Error("missing attempt");
+      expect(row).toMatchObject({
+        gameId,
+        attemptNumber,
+        rulesVersion: RULES_VERSION,
+        ai: { requested: "jev", policy: "adaptive", model: null },
+      });
+      state = resolve(state, row.p1Action, row.p2Action).newState;
+      expect(view).toMatchObject(state);
+    }
+    expect(evaluate).not.toHaveBeenCalled();
+  });
+
+  test.each([true, false])(
+    "scheduled Jev call, success=%s, commits once without seeing the pending move",
+    async (success) => {
+      vi.useFakeTimers();
+      vi.stubEnv("AI_PLAYER_POLICY", "jev");
+      vi.stubEnv("AI_PLANNER_ENABLED", "0");
+      vi.stubEnv("AI_GATEWAY_API_KEY", "test");
+      if (success)
+        evaluate.mockResolvedValue({ answers: { humanMove: { probabilities: { "vote:L": 1 } } } });
+      else evaluate.mockRejectedValue(Error("unavailable"));
+      const t = makeTest(),
+        host = await player(t);
+      const gameId = await host.mutation(api.games.createGame, { mode: "ai" });
+      const args = { gameId, attemptNumber: 0 };
+      await host.mutation(api.games.submitAction, {
+        ...args,
+        action: { type: "vote", direction: "U" },
+      });
+      const context = await t.query(internal.games.aiContext, args);
+      expect(context).toEqual({
+        state: createInitialState(),
+        turnNumber: 0,
+        history: [],
+        plan: null,
+      });
+      vi.advanceTimersByTime(0);
+      await t.finishInProgressScheduledFunctions();
+      expect(evaluate).toHaveBeenCalledTimes(1);
+      expect(evaluate.mock.calls[0][0].state.recentActions).toEqual([]);
+      expect((await host.query(api.games.getGame, { gameId }))?.attemptNumber).toBe(1);
+      await t.finishAllScheduledFunctions(vi.runAllTimers);
+      const rows = await t.run((ctx) => ctx.db.query("attempts").collect());
+      expect(rows).toHaveLength(1);
+      expect(rows[0].ai).toMatchObject({
+        requested: "jev",
+        policy: success ? "jev" : "adaptive",
+        model: success ? "typesafe-ai/jev" : null,
+      });
+    },
+  );
+
+  test("the fallback wins once if the model job stalls", async () => {
+    vi.useFakeTimers();
+    vi.stubEnv("AI_PLAYER_POLICY", "jev");
+    vi.stubEnv("AI_GATEWAY_API_KEY", "test");
+    const t = makeTest(),
+      host = await player(t);
+    const gameId = await host.mutation(api.games.createGame, { mode: "ai" });
+    const args = { gameId, attemptNumber: 0 };
     await host.mutation(api.games.submitAction, {
-      gameId,
-      attemptNumber: 0,
+      ...args,
       action: { type: "vote", direction: "U" },
     });
+    await t.mutation(internal.games.fallbackAI, args);
     await t.mutation(internal.games.submitAIAction, {
-      gameId,
-      attemptNumber: 0,
+      ...args,
       action: { type: "vote", direction: "D" },
+      plan: null,
+      ai: { requested: "jev", policy: "jev", model: "typesafe-ai/jev", planner: null },
     });
-    expect((await t.query(api.games.getGame, { gameId }))?.attemptNumber).toBe(1);
-    expect((await t.query(api.games.getGame, { gameId }))?.turnNumber).toBe(0);
-    await t.mutation(internal.games.submitAIAction, {
-      gameId,
-      attemptNumber: 0,
-      action: { type: "vote", direction: "D" },
-    });
-    expect((await host.query(api.games.getGame, { gameId }))?.opponentSubmitted).toBe(false);
-    await host.mutation(api.games.submitAction, {
-      gameId,
-      attemptNumber: 1,
-      action: { type: "vote", direction: "L" },
-    });
-    await t.mutation(internal.games.submitAIAction, {
-      gameId,
-      attemptNumber: 1,
-      action: { type: "vote", direction: "U" },
-    });
-    expect((await t.query(api.games.getGame, { gameId }))?.turnNumber).toBe(1);
+    await t.finishAllScheduledFunctions(vi.runAllTimers);
+    expect(await t.run((ctx) => ctx.db.query("attempts").collect())).toHaveLength(1);
+    expect(evaluate).not.toHaveBeenCalled();
   });
 
   test("a repeated confirmation cannot play the next attempt", async () => {
@@ -185,7 +255,10 @@ describe("game seats and actions", () => {
     for (let attemptNumber = 0; attemptNumber < 13; attemptNumber++) {
       const direction = attemptNumber % 2 === 0 ? "U" : "D";
       const move = { gameId, attemptNumber, action: { type: "vote", direction } } as const;
-      await guest.mutation(api.games.submitAction, move);
+      await guest.mutation(api.games.submitAction, {
+        ...move,
+        action: { type: "vote", direction: attemptNumber % 2 === 0 ? "R" : "L" },
+      });
       await host.mutation(api.games.submitAction, move);
     }
     await guest.mutation(api.games.submitAction, {
@@ -195,11 +268,60 @@ describe("game seats and actions", () => {
     });
     const view = await host.query(api.games.getGame, { gameId });
     expect(view).toMatchObject({ player: 1, submitted: false, opponentSubmitted: true });
+    expect(view).not.toHaveProperty("pending");
     expect(view).not.toHaveProperty("action");
+    expect(await t.run((ctx) => ctx.db.query("attempts").collect())).toHaveLength(13);
     const history = await t.query(internal.games.getGameHistory, { gameId, attemptNumber: 13 });
     expect(history).toHaveLength(12);
     expect(history[0].p1Action.direction).toBe("D");
-    expect(history[11].p2Action.direction).toBe("U");
+    expect(history[11].p2Action.direction).toBe("R");
+  });
+
+  test("legacy moves and an in-flight choice survive the switch to paired attempts", async () => {
+    const t = makeTest(),
+      host = await player(t),
+      guest = await player(t);
+    const gameId = await host.mutation(api.games.createGame, { mode: "pvp" });
+    await guest.mutation(api.games.joinGame, { gameId });
+    const up = { type: "vote", direction: "U" } as const;
+    const right = { type: "vote", direction: "R" } as const;
+    const state = resolve(createInitialState(), up, right).newState;
+    await t.run(async (ctx) => {
+      await ctx.db.patch(gameId, {
+        ...state,
+        rulesVersion: undefined,
+        attemptNumber: 1,
+        turnNumber: 1,
+      });
+      await ctx.db.insert("actions", {
+        gameId,
+        turnNumber: 0,
+        attemptNumber: 0,
+        player: 2,
+        action: right,
+      });
+      await ctx.db.insert("actions", {
+        gameId,
+        turnNumber: 0,
+        attemptNumber: 0,
+        player: 1,
+        action: up,
+      });
+      await ctx.db.insert("actions", {
+        gameId,
+        turnNumber: 1,
+        attemptNumber: 1,
+        player: 2,
+        action: up,
+      });
+    });
+    await host.mutation(api.games.submitAction, { gameId, attemptNumber: 1, action: right });
+    const history = await t.query(internal.games.getGameHistory, { gameId, attemptNumber: 2 });
+    expect(history).toMatchObject([
+      { p1Action: up, p2Action: right },
+      { p1Action: right, p2Action: up },
+    ]);
+    expect(await t.run((ctx) => ctx.db.query("actions").collect())).toHaveLength(3);
   });
 
   test("unknown and retired links have explicit read states", async () => {
@@ -225,4 +347,55 @@ describe("game seats and actions", () => {
       visitor.mutation(api.games.joinGame, { gameId: legacyId as Id<"games"> }),
     ).rejects.toThrow("old game");
   });
+});
+
+test("the planner is independent from Jev and disabled plans are discarded", async () => {
+  vi.useFakeTimers();
+  vi.stubEnv("AI_GATEWAY_API_KEY", "test");
+  vi.stubEnv("AI_PLANNER_ENABLED", "1");
+  vi.stubEnv("AI_PLAYER_POLICY", "adaptive");
+  generateText.mockResolvedValue({
+    output: { goal: "attack", targetTile: "A", opponentStyle: "mixed" },
+  });
+  const t = makeTest(),
+    host = await player(t);
+  const gameId = await host.mutation(api.games.createGame, { mode: "ai" });
+  await host.mutation(api.games.submitAction, {
+    gameId,
+    attemptNumber: 0,
+    action: { type: "vote", direction: "L" },
+  });
+  vi.advanceTimersByTime(0);
+  await t.finishInProgressScheduledFunctions();
+  const game = await t.run((ctx) => ctx.db.get(gameId));
+  expect(game?.aiPlan?.goal).toBe("attack");
+  expect(evaluate).not.toHaveBeenCalled();
+  vi.stubEnv("AI_PLANNER_ENABLED", "0");
+  if (!game) throw Error("missing game");
+  await host.mutation(api.games.submitAction, {
+    gameId,
+    attemptNumber: 1,
+    action: legalActions(game, 1)[0],
+  });
+  await t.finishAllScheduledFunctions(vi.runAllTimers);
+  expect((await t.run((ctx) => ctx.db.get(gameId)))?.aiPlan).toBeUndefined();
+  expect(generateText).toHaveBeenCalledTimes(1);
+});
+
+test("simultaneous submissions produce a single completed pair", async () => {
+  const t = makeTest(),
+    host = await player(t),
+    guest = await player(t);
+  const gameId = await host.mutation(api.games.createGame, { mode: "pvp" });
+  await guest.mutation(api.games.joinGame, { gameId });
+  const args = { gameId, attemptNumber: 0 };
+  const p1Action = { type: "vote", direction: "R" } as const;
+  const p2Action = { type: "vote", direction: "D" } as const;
+  await Promise.all([
+    host.mutation(api.games.submitAction, { ...args, action: p1Action }),
+    guest.mutation(api.games.submitAction, { ...args, action: p2Action }),
+  ]);
+  const rows = await t.run((ctx) => ctx.db.query("attempts").collect());
+  expect(rows).toHaveLength(1);
+  expect(rows[0]).toMatchObject({ ...args, p1Action, p2Action });
 });

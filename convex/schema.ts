@@ -24,6 +24,13 @@ export const aiPlanValidator = v.object({
   createdTurn: v.number(),
 });
 
+export const aiMetadata = v.object({
+  requested: v.string(),
+  policy: v.string(),
+  model: v.union(v.string(), v.null()),
+  planner: v.union(v.string(), v.null()),
+});
+
 export default defineSchema({
   ...authTables,
   games: defineTable({
@@ -47,10 +54,24 @@ export default defineSchema({
     winner: v.optional(v.union(player, v.null())),
     turnNumber: v.number(),
     attemptNumber: v.optional(v.number()),
+    rulesVersion: v.optional(v.number()),
+    pending: v.optional(v.object({ player, action: actionValidator })),
     aiPlan: v.optional(aiPlanValidator),
     status: v.union(v.literal("waiting_for_p2"), v.literal("active"), v.literal("completed")),
   }),
 
+  attempts: defineTable({
+    gameId: v.id("games"),
+    attemptNumber: v.number(),
+    turnNumber: v.number(),
+    rulesVersion: v.number(),
+    p1Action: actionValidator,
+    p2Action: actionValidator,
+    outcome: v.string(),
+    ai: v.optional(aiMetadata),
+  }).index("by_game_attempt", ["gameId", "attemptNumber"]),
+
+  // Preserve pre-versioning games and their original action timestamps.
   actions: defineTable({
     gameId: v.id("games"),
     turnNumber: v.number(),

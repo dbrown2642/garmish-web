@@ -1,4 +1,4 @@
-import { buildMoveMatrix, observedActions, sampleAction, type Policy } from "../lib/ai-policy";
+import { buildMoveMatrix, observedActions, sampleAction, type Policy } from "../lib/ai";
 import {
   actionKey,
   createInitialState,
