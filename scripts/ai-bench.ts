@@ -1,4 +1,4 @@
-import { buildMoveMatrix, observedActions, sampleAction, type Policy } from "../lib/ai";
+import { chooseAction, describeOutcome, POLICIES, type Attempt, type Policy } from "../lib/ai";
 import {
   actionKey,
   createInitialState,
@@ -6,184 +6,171 @@ import {
   resolve,
   score,
   winner,
-  type Action,
   type GameState,
   type Player,
 } from "../lib/engine";
+import { predictHumanActions } from "../lib/jev";
 
-type Opponent = Policy | "adaptive-conditional" | "vote-heavy" | "tile-heavy";
-type Result = {
-  winner: Player | null;
-  attempts: number;
-  lockouts: number;
-  repeated: number;
-  scores: [number, number];
-};
-
-const games = Number(process.argv.find((arg) => arg.startsWith("--games="))?.split("=")[1] ?? 30);
-const seed = Number(process.argv.find((arg) => arg.startsWith("--seed="))?.split("=")[1] ?? 7);
-const maxAttempts = Number(
-  process.argv.find((arg) => arg.startsWith("--max-attempts="))?.split("=")[1] ?? 100,
-);
-const only = process.argv.find((arg) => arg.startsWith("--candidate="))?.split("=")[1];
-const traceSeed = process.argv.find((arg) => arg.startsWith("--trace-seed="))?.split("=")[1];
-if (!Number.isInteger(games) || games < 1 || games > 10000)
-  throw new Error("--games must be 1–10000");
-if (!Number.isInteger(seed)) throw new Error("--seed must be an integer");
-if (!Number.isInteger(maxAttempts) || maxAttempts < 1 || maxAttempts > 1000)
-  throw new Error("--max-attempts must be 1–1000");
-
-function randomFromSeed(initial: number): () => number {
-  let state = initial >>> 0;
+const opponents = [...POLICIES, "vote-heavy", "tile-heavy"] as const;
+type Opponent = (typeof opponents)[number];
+function option(key: string) {
+  return process.argv.find((arg) => arg.startsWith("--" + key + "="))?.split("=")[1];
+}
+const candidate = option("candidate");
+const live = candidate === "jev";
+const games = Number(option("games") ?? (live ? 1 : 30));
+const seed = Number(option("seed") ?? 7);
+const limit = Number(option("max-attempts") ?? 100);
+if (!Number.isInteger(games) || games < 1 || games > 10000) throw Error("Use 1–10000 games");
+if (!Number.isSafeInteger(seed)) throw Error("Invalid seed");
+if (!Number.isInteger(limit) || limit < 1 || limit > 1000) throw Error("Use 1–1000 attempts");
+function rng(n: number) {
   return () => {
-    state = (Math.imul(state, 1664525) + 1013904223) >>> 0;
-    return state / 4294967296;
+    n = (Math.imul(n, 1664525) + 1013904223) >>> 0;
+    return n / 4294967296;
   };
 }
 
-function stateKey(state: GameState): string {
-  return JSON.stringify([
-    state.pawn,
-    state.tiles.map((tile) => [tile.position, tile.scored]),
-    state.lockouts,
-  ]);
-}
-
-function chooseMove(
+function move(
   state: GameState,
   player: Player,
-  opponent: Opponent,
-  history: Action[],
+  policy: Opponent,
+  history: Attempt[],
   random: () => number,
-  conditional: ReadonlyMap<string, Record<string, number>>,
-): Action {
-  if (opponent === "vote-heavy" || opponent === "tile-heavy") {
+  prediction?: Record<string, number>,
+) {
+  if (policy === "vote-heavy" || policy === "tile-heavy") {
     const actions = legalActions(state, player);
     const preferred = actions.filter(
-      (action) => action.type === (opponent === "vote-heavy" ? "vote" : "moveTile"),
+      (a) => a.type === (policy === "vote-heavy" ? "vote" : "moveTile"),
     );
     const pool = preferred.length && random() < 0.85 ? preferred : actions;
     return pool[Math.floor(random() * pool.length)];
   }
-  const matrix = buildMoveMatrix(state, player);
-  const observed = observedActions(history, matrix.opponentActions);
-  if (opponent === "adaptive-conditional") {
-    return sampleAction(matrix, "adaptive", conditional.get(stateKey(state)) ?? observed, random);
-  }
-  return sampleAction(matrix, opponent, observed, random);
+  return chooseAction(
+    state,
+    player,
+    history.map((h) => (player === 1 ? h.p2Action : h.p1Action)),
+    random,
+    policy,
+    prediction,
+  );
 }
 
-function play(p1: Opponent, p2: Opponent, gameSeed: number, trace = false): Result {
-  const p1Random = randomFromSeed(gameSeed ^ 0x1234567);
-  const p2Random = randomFromSeed(gameSeed ^ 0x7654321);
-  let state = createInitialState();
-  let lockouts = 0;
-  let repeated = 0;
-  const visits = new Map<string, number>();
-  const history: [Action[], Action[]] = [[], []];
-  const conditional: [Map<string, Record<string, number>>, Map<string, Record<string, number>>] = [
-    new Map(),
-    new Map(),
-  ];
-  for (let attempt = 0; attempt < maxAttempts; attempt++) {
-    const key = stateKey(state);
-    if (visits.has(key)) repeated++;
-    visits.set(key, (visits.get(key) ?? 0) + 1);
-    const p1Move = chooseMove(state, 1, p1, history[1], p1Random, conditional[1]);
-    const p2Move = chooseMove(state, 2, p2, history[0], p2Random, conditional[0]);
-    const result = resolve(state, p1Move, p2Move);
-    if (trace)
-      console.log(
-        `${attempt + 1}\t${state.pawn.x},${state.pawn.y}\t${score(state, 1)}-${score(state, 2)}\t${actionKey(p1Move)}\t${actionKey(p2Move)}\t${result.lockout ? "lockout" : "move"}\t${visits.get(key)}`,
+const metrics = { calls: 0, hits: 0, latency: 0, cost: 0, unpriced: 0 };
+async function play(p1: Opponent, p2: Opponent, gameSeed: number, trace = false, jev = false) {
+  const first = rng(gameSeed ^ 0x1234567),
+    second = rng(gameSeed ^ 0x7654321);
+  let state = createInitialState(),
+    lockouts = 0;
+  const history: Attempt[] = [];
+  const visited = new Set<string>();
+  while (history.length < limit && !winner(state)) {
+    visited.add(JSON.stringify(state));
+    // Jev predicts P1 before either move is selected. Fail loudly on provider errors.
+    const prediction = jev ? await predictHumanActions(state, history) : undefined;
+    const a = move(state, 1, p1, history, first);
+    const b = move(state, 2, p2, history, second, prediction?.probabilities);
+    if (prediction) {
+      const { probabilities, latencyMs, costUsd } = prediction;
+      const best = Object.keys(probabilities).reduce((x, y) =>
+        probabilities[x] >= probabilities[y] ? x : y,
       );
-    if (result.lockout) lockouts++;
-    for (const [index, move] of [p1Move, p2Move].entries()) {
-      history[index].push(move);
-      if ((index === 0 ? p2 : p1) !== "adaptive-conditional") continue;
-      const counts = conditional[index].get(key) ?? {};
-      counts[actionKey(move)] = (counts[actionKey(move)] ?? 0) + 1;
-      conditional[index].set(key, counts);
+      metrics.calls++;
+      metrics.hits += Number(actionKey(a) === best);
+      metrics.latency += latencyMs;
+      if (costUsd === null) metrics.unpriced++;
+      else metrics.cost += costUsd;
     }
-    state = result.newState;
-    if (winner(state))
-      return {
-        winner: winner(state),
-        attempts: attempt + 1,
-        lockouts,
-        repeated,
-        scores: [score(state, 1), score(state, 2)],
-      };
+    const { newState, lockout } = resolve(state, a, b);
+    const outcome = describeOutcome(state, newState, lockout);
+    history.push({ p1Action: a, p2Action: b, outcome });
+    if (trace) console.log(history.length, actionKey(a), actionKey(b), outcome);
+    if (lockout) lockouts++;
+    state = newState;
   }
   return {
-    winner: null,
-    attempts: maxAttempts,
+    winner: winner(state),
+    attempts: history.length,
     lockouts,
-    repeated,
-    scores: [score(state, 1), score(state, 2)],
+    repeated: history.length - visited.size,
+    margin: score(state, 2) - score(state, 1),
   };
 }
 
-if (traceSeed !== undefined) {
-  const p1 = (process.argv.find((arg) => arg.startsWith("--p1="))?.split("=")[1] ??
-    "adaptive") as Opponent;
-  const p2 = (process.argv.find((arg) => arg.startsWith("--p2="))?.split("=")[1] ??
-    "greedy") as Opponent;
-  const valid = [
-    "uniform",
-    "greedy",
-    "safe",
-    "adaptive",
-    "adaptive-conditional",
-    "vote-heavy",
-    "tile-heavy",
-  ];
-  if (!valid.includes(p1) || !valid.includes(p2)) throw new Error("Unknown trace policy");
-  console.log("attempt\tpawn\tscore\tp1\tp2\tresult\tstate visits");
-  console.log(play(p1, p2, Number(traceSeed), true));
-  process.exit(0);
+async function compare(policy: Policy, opponent: Opponent, jev = false) {
+  let wins = 0,
+    losses = 0,
+    attempts = 0,
+    lockouts = 0,
+    repeated = 0,
+    margin = 0;
+  const start = performance.now();
+  for (let i = 0; i < games; i++) {
+    // The production predictor models P1, so both live and control use P2.
+    for (const asFirst of live ? [false] : [false, true]) {
+      const result = await play(
+        asFirst ? policy : opponent,
+        asFirst ? opponent : policy,
+        seed + i * 104729,
+        false,
+        jev,
+      );
+      attempts += result.attempts;
+      lockouts += result.lockouts;
+      repeated += result.repeated;
+      margin += asFirst ? -result.margin : result.margin;
+      if (result.winner === (asFirst ? 1 : 2)) wins++;
+      else if (result.winner) losses++;
+    }
+  }
+  const n = games * (live ? 1 : 2);
+  console.log(
+    [
+      jev ? "jev" : policy,
+      opponent,
+      `${wins}-${losses}-${n - wins - losses}`,
+      ((100 * wins) / n).toFixed(1),
+      ...[attempts, lockouts, repeated, margin].map((x) => (x / n).toFixed(2)),
+      ((performance.now() - start) / attempts).toFixed(2),
+    ].join(" | "),
+  );
 }
 
-const contenders: Opponent[] = only
-  ? [only as Opponent]
-  : ["uniform", "greedy", "safe", "adaptive"];
-if (only && !["uniform", "greedy", "safe", "adaptive", "adaptive-conditional"].includes(only))
-  throw new Error("Unknown candidate");
-const opponents: Opponent[] = ["uniform", "vote-heavy", "tile-heavy", "greedy", "safe", "adaptive"];
-console.log(`Garmish benchmark: ${games} paired seeds, ${maxAttempts} attempt cap, seed ${seed}`);
-console.log(
-  "Candidate | Opponent | W-L-D | win% | mean attempts | lockouts/game | repeated states/game | mean score margin",
-);
-for (const candidate of contenders) {
-  for (const opponent of opponents) {
-    if (candidate === opponent) continue;
-    let wins = 0,
-      losses = 0,
-      draws = 0,
-      attempts = 0,
-      lockouts = 0,
-      repeated = 0,
-      margin = 0;
-    for (let match = 0; match < games; match++) {
-      for (const swapped of [false, true]) {
-        const result = play(
-          swapped ? opponent : candidate,
-          swapped ? candidate : opponent,
-          seed + match * 104729,
-        );
-        attempts += result.attempts;
-        lockouts += result.lockouts;
-        repeated += result.repeated;
-        margin += swapped
-          ? result.scores[1] - result.scores[0]
-          : result.scores[0] - result.scores[1];
-        if (!result.winner) draws++;
-        else if ((result.winner === 1) !== swapped) wins++;
-        else losses++;
-      }
-    }
-    const n = games * 2;
-    console.log(
-      `${candidate} | ${opponent} | ${wins}-${losses}-${draws} | ${(((wins + 0.5 * draws) / n) * 100).toFixed(1)} | ${(attempts / n).toFixed(1)} | ${(lockouts / n).toFixed(1)} | ${(repeated / n).toFixed(1)} | ${(margin / n).toFixed(2)}`,
-    );
+async function main() {
+  const trace = option("trace-seed");
+  if (trace !== undefined) {
+    const p1 = opponents.find((p) => p === (option("p1") ?? "adaptive"));
+    const p2 = opponents.find((p) => p === (option("p2") ?? "greedy"));
+    if (!p1 || !p2 || !Number.isSafeInteger(Number(trace)) || live)
+      throw Error("Use a numeric trace seed and local policies");
+    console.log(await play(p1, p2, Number(trace), true));
+    return;
   }
+  console.log(
+    "Candidate | Opponent | W-L-D | win% | attempts/game | lockouts/game | repeats/game | margin/game | ms/attempt",
+  );
+  if (live) {
+    if (!process.env.AI_GATEWAY_API_KEY)
+      throw Error("Set AI_GATEWAY_API_KEY for the live Jev benchmark");
+    console.log(`Up to ${games * limit} gateway requests. Both candidates play as P2.`);
+    await compare("adaptive", "adaptive");
+    await compare("adaptive", "adaptive", true);
+    console.log({
+      calls: metrics.calls,
+      top1Percent: (100 * metrics.hits) / metrics.calls,
+      meanLatencyMs: metrics.latency / metrics.calls,
+      totalCostUsd: metrics.unpriced ? null : metrics.cost,
+      unpricedCalls: metrics.unpriced,
+    });
+    return;
+  }
+  const policies = POLICIES.filter((p) => !candidate || candidate === p);
+  if (!policies.length) throw Error("Unknown candidate");
+  for (const policy of policies)
+    for (const opponent of opponents) if (policy !== opponent) await compare(policy, opponent);
 }
+main().catch((error) => {
+  console.error(error.message);
+  process.exitCode = 1;
+});

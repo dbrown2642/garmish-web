@@ -48,9 +48,11 @@ export async function predictHumanActions(state: GameState, history: Attempt[]) 
     abortSignal: AbortSignal.timeout(5000),
   });
 
+  const { probabilities } = result.answers.humanMove;
+  if (!probabilities) throw new Error("Jev returned no probability distribution");
   const cost = result.providerMetadata?.gateway?.cost;
   return {
-    probabilities: result.answers.humanMove.probabilities,
+    probabilities,
     latencyMs: Date.now() - start,
     costUsd: cost != null && Number.isFinite(Number(cost)) ? Number(cost) : null,
   };
