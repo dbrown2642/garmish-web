@@ -180,8 +180,8 @@ export const heartbeat = mutation({
 });
 
 export const submitAction = mutation({
-  args: { gameId: v.id("games"), action: actionValidator },
-  handler: async (ctx, { gameId, action }): Promise<void> => {
+  args: { gameId: v.id("games"), attemptNumber: v.number(), action: actionValidator },
+  handler: async (ctx, { gameId, attemptNumber, action }): Promise<void> => {
     const userId = await getAuthUserId(ctx);
     const game = await ctx.db.get(gameId);
     if (!game || !currentGame(game)) throw new Error("Game not found");
@@ -192,7 +192,7 @@ export const submitAction = mutation({
       throw new Error("Invalid action");
     }
 
-    const attemptNumber = game.attemptNumber!;
+    if (attemptNumber !== game.attemptNumber) throw new Error("Stale attempt");
     const existing = await ctx.db
       .query("actions")
       .withIndex("by_game_attempt_player", (q) =>

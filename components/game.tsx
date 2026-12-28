@@ -39,6 +39,7 @@ export function Game({ gameId }: GameProps) {
     setChoice((current) => ({ ...current, attempt: game?.attemptNumber ?? null, selectedPiece: piece }));
   const setPendingAction = (action: Action | null) =>
     setChoice((current) => ({ ...current, attempt: game?.attemptNumber ?? null, pendingAction: action }));
+  const [submitting, setSubmitting] = useState(false);
   const [joinState, setJoinState] = useState<"idle" | "joining" | "joined" | "failed">("idle");
   const [joinError, setJoinError] = useState<string | null>(null);
   const [now, setNow] = useState(() => Date.now());
@@ -186,17 +187,21 @@ export function Game({ gameId }: GameProps) {
   };
 
   const handleConfirm = async () => {
-    if (!pendingAction || !connection.isWebSocketConnected) return;
+    if (!pendingAction || submitting || game.attemptNumber === null || !connection.isWebSocketConnected) return;
+    setSubmitting(true);
 
     try {
       await submitActionMutation({
-        gameId: convexGameId!,
+        gameId: game._id,
+        attemptNumber: game.attemptNumber,
         action: pendingAction,
       });
       setPendingAction(null);
     } catch (err) {
       console.error("Failed to submit action:", err);
       alert("Failed to submit action. Please try again.");
+    } finally {
+      setSubmitting(false);
     }
   };
 
@@ -278,7 +283,7 @@ export function Game({ gameId }: GameProps) {
           {(pendingAction || selectedPiece) && !iSubmitted && (
             <button
               onClick={handleClear}
-              disabled={!pendingAction && !selectedPiece}
+              disabled={submitting}
               className={twMerge(
                 "border-foreground bg-background hover:text-background cursor-pointer px-2 py-0.5 text-lg",
                 currentPlayer === 1
@@ -292,7 +297,7 @@ export function Game({ gameId }: GameProps) {
           {pendingAction && !iSubmitted && (
             <button
               onClick={handleConfirm}
-              disabled={!pendingAction || !connection.isWebSocketConnected}
+              disabled={submitting || !connection.isWebSocketConnected}
               className={twMerge(
                 "text-background cursor-pointer px-2 py-0.5 text-2xl",
                 currentPlayer === 1

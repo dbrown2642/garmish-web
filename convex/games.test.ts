@@ -27,6 +27,7 @@ describe("game seats and actions", () => {
     await expect(
       stranger.mutation(api.games.submitAction, {
         gameId,
+        attemptNumber: 0,
         action: { type: "vote", direction: "U" },
       }),
     ).rejects.toThrow("Game is not active");
@@ -35,6 +36,7 @@ describe("game seats and actions", () => {
     await expect(
       third.mutation(api.games.submitAction, {
         gameId,
+        attemptNumber: 0,
         action: { type: "vote", direction: "U" },
       }),
     ).rejects.toThrow("Not a player");
@@ -64,6 +66,7 @@ describe("game seats and actions", () => {
     await expect(
       guest.mutation(api.games.submitAction, {
         gameId,
+        attemptNumber: 0,
         action: { type: "vote", direction: "U" },
       }),
     ).rejects.toThrow("Not a player");
@@ -73,7 +76,7 @@ describe("game seats and actions", () => {
     const t = makeTest();
     const host = await player(t);
     const gameId = await host.mutation(api.games.createGame, { mode: "ai" });
-    await host.mutation(api.games.submitAction, { gameId, action: { type: "vote", direction: "U" } });
+    await host.mutation(api.games.submitAction, { gameId, attemptNumber: 0, action: { type: "vote", direction: "U" } });
     await t.mutation(internal.games.submitAIAction, {
       gameId,
       attemptNumber: 0,
@@ -87,7 +90,7 @@ describe("game seats and actions", () => {
       action: { type: "vote", direction: "D" },
     });
     expect(await host.query(api.games.hasOpponentSubmitted, { gameId })).toBe(false);
-    await host.mutation(api.games.submitAction, { gameId, action: { type: "vote", direction: "L" } });
+    await host.mutation(api.games.submitAction, { gameId, attemptNumber: 1, action: { type: "vote", direction: "L" } });
     await t.mutation(internal.games.submitAIAction, {
       gameId,
       attemptNumber: 1,
@@ -96,26 +99,39 @@ describe("game seats and actions", () => {
     expect((await t.query(api.games.getGame, { gameId }))?.turnNumber).toBe(1);
   });
 
+  test("a repeated confirmation cannot play the next attempt", async () => {
+    const t = makeTest();
+    const host = await player(t);
+    const guest = await player(t);
+    const gameId = await host.mutation(api.games.createGame, { mode: "pvp" });
+    await guest.mutation(api.games.joinGame, { gameId });
+    const move = {gameId, attemptNumber: 0, action: {type: "vote", direction: "U"}} as const;
+    await host.mutation(api.games.submitAction, move);
+    await guest.mutation(api.games.submitAction, move);
+    await expect(guest.mutation(api.games.submitAction, move)).rejects.toThrow("Stale attempt");
+    expect(await guest.query(api.games.haveISubmitted, {gameId})).toBe(false);
+  });
+
   test("lockouts retain the turn number and accumulate across attempts", async () => {
     const t = makeTest();
     const host = await player(t);
     const guest = await player(t);
     const gameId = await host.mutation(api.games.createGame, { mode: "pvp" });
     await guest.mutation(api.games.joinGame, { gameId });
-    await host.mutation(api.games.submitAction, { gameId, action: { type: "vote", direction: "U" } });
-    await guest.mutation(api.games.submitAction, { gameId, action: { type: "vote", direction: "D" } });
+    await host.mutation(api.games.submitAction, { gameId, attemptNumber: 0, action: { type: "vote", direction: "U" } });
+    await guest.mutation(api.games.submitAction, { gameId, attemptNumber: 0, action: { type: "vote", direction: "D" } });
     let game = await t.query(api.games.getGame, { gameId });
     expect(game?.turnNumber).toBe(0);
     expect(game?.attemptNumber).toBe(1);
     expect(game?.lockouts?.[1].pawn).toEqual(["U"]);
-    await host.mutation(api.games.submitAction, { gameId, action: { type: "vote", direction: "L" } });
-    await guest.mutation(api.games.submitAction, { gameId, action: { type: "vote", direction: "R" } });
+    await host.mutation(api.games.submitAction, { gameId, attemptNumber: 1, action: { type: "vote", direction: "L" } });
+    await guest.mutation(api.games.submitAction, { gameId, attemptNumber: 1, action: { type: "vote", direction: "R" } });
     game = await t.query(api.games.getGame, { gameId });
     expect(game?.turnNumber).toBe(0);
     expect(game?.attemptNumber).toBe(2);
     expect(game?.lockouts?.[1].pawn).toEqual(["U", "L"]);
-    await host.mutation(api.games.submitAction, { gameId, action: { type: "vote", direction: "D" } });
-    await guest.mutation(api.games.submitAction, { gameId, action: { type: "vote", direction: "L" } });
+    await host.mutation(api.games.submitAction, { gameId, attemptNumber: 2, action: { type: "vote", direction: "D" } });
+    await guest.mutation(api.games.submitAction, { gameId, attemptNumber: 2, action: { type: "vote", direction: "L" } });
     game = await t.query(api.games.getGame, { gameId });
     expect(game?.turnNumber).toBe(1);
     expect(game?.attemptNumber).toBe(3);
