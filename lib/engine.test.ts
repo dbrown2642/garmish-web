@@ -117,3 +117,29 @@ test("exhausting one player's actions clears the stacked lockouts for both", () 
   expect(legalActions(state, 1).length).toBeGreaterThan(0);
   expect(legalActions(state, 2).length).toBeGreaterThan(0);
 });
+
+test("tile collisions block only the chosen moves until a clean attempt", () => {
+  const state = createInitialState();
+  const a = { type: "moveTile", tileId: "A", direction: "D" } as const;
+  const b = { type: "moveTile", tileId: "B", direction: "U" } as const;
+  const { newState, lockout } = resolve(state, a, b);
+  expect(lockout).toBe(true);
+  expect(newState.tiles).toEqual(state.tiles);
+  expect(legalActions(newState, 1)).not.toContainEqual(a);
+  expect(legalActions(newState, 2)).not.toContainEqual(b);
+  expect(legalActions(newState, 1)).toContainEqual({ ...a, tileId: "B" });
+  const retry = resolve(newState, vote("U"), vote("U")).newState;
+  expect(retry.lockouts).toBeNull();
+  expect(legalActions(retry, 1)).toContainEqual(a);
+});
+
+test("the third score ends play for both players", () => {
+  const state = createInitialState();
+  state.tiles[0].scored = true;
+  state.tiles[1].scored = true;
+  state.tiles[2].position = { x: 2, y: 0 };
+  const { newState } = resolve(state, vote("U"), vote("U"));
+  expect(winner(newState)).toBe(1);
+  expect(legalActions(newState, 1)).toEqual([]);
+  expect(legalActions(newState, 2)).toEqual([]);
+});
