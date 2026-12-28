@@ -2,15 +2,11 @@ import { authTables } from "@convex-dev/auth/server";
 import { defineSchema, defineTable } from "convex/server";
 import { v } from "convex/values";
 
-const cardinal = v.union(v.literal("U"), v.literal("D"), v.literal("L"), v.literal("R"));
-const direction = v.union(
-  cardinal,
-  v.literal("UL"),
-  v.literal("UR"),
-  v.literal("DL"),
-  v.literal("DR"),
-);
-const tileId = v.union(v.literal("A"), v.literal("B"), v.literal("C"));
+import { ALL_DIRECTIONS, CARDINAL_DIRECTIONS, TILE_IDS } from "~/lib/engine";
+
+const cardinal = v.union(...CARDINAL_DIRECTIONS.map((d) => v.literal(d)));
+const direction = v.union(...ALL_DIRECTIONS.map((d) => v.literal(d)));
+const tileId = v.union(...TILE_IDS.map((id) => v.literal(id)));
 const position = v.object({ x: v.number(), y: v.number() });
 const player = v.union(v.literal(1), v.literal(2));
 const lockouts = v.object({

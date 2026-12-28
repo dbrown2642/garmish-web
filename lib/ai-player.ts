@@ -8,7 +8,7 @@ import {
   type StrategicPlan,
 } from "./ai-policy";
 import type { Action, GameState } from "./engine";
-import { actionKey, score } from "./engine";
+import { actionKey, score, TILE_IDS } from "./engine";
 
 export type GameHistory = Array<{
   p1Action: Action;
@@ -84,7 +84,7 @@ async function maybeReplan(
       output: Output.object({
         schema: z.object({
           goal: z.enum(["attack", "defend", "reposition"]),
-          targetTile: z.enum(["A", "B", "C"]).nullable(),
+          targetTile: z.enum(TILE_IDS).nullable(),
           opponentStyle: z.enum(["votes", "tiles", "mixed"]),
         }),
       }),

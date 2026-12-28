@@ -1,10 +1,12 @@
 export type Player = 1 | 2;
 
-export type CardinalDirection = "U" | "D" | "L" | "R";
-export type DiagonalDirection = "UL" | "UR" | "DL" | "DR";
-export type Direction = CardinalDirection | DiagonalDirection;
+export const CARDINAL_DIRECTIONS = ["U", "D", "L", "R"] as const;
+export const ALL_DIRECTIONS = [...CARDINAL_DIRECTIONS, "UL", "UR", "DL", "DR"] as const;
+export const TILE_IDS = ["A", "B", "C"] as const;
 
-export type TileId = "A" | "B" | "C";
+export type CardinalDirection = (typeof CARDINAL_DIRECTIONS)[number];
+export type Direction = (typeof ALL_DIRECTIONS)[number];
+export type TileId = (typeof TILE_IDS)[number];
 
 export type Position = {
   x: number;
@@ -22,35 +24,35 @@ export type Tile = {
   scored: boolean;
 };
 
-export type TileLockouts = Record<TileId, Direction[]>;
-
-export type Lockouts = {
+type Lockouts = {
   pawn: CardinalDirection[];
-  tiles: TileLockouts;
+  tiles: Record<TileId, Direction[]>;
 };
 
-export type PlayerLockouts = { 1: Lockouts; 2: Lockouts };
+export type PlayerLockouts = Record<Player, Lockouts>;
 
 export type GameState = {
   pawn: Position;
   tiles: Tile[];
   lockouts: PlayerLockouts | null;
 };
+
 export const BOARD_SIZE = 5;
 
-const INITIAL_PAWN: Position = { x: 2, y: 2 };
-
-const INITIAL_TILES: Tile[] = [
-  { id: "A", player: 1, position: { x: 0, y: 1 }, scored: false },
-  { id: "B", player: 1, position: { x: 4, y: 1 }, scored: false },
-  { id: "C", player: 1, position: { x: 1, y: 4 }, scored: false },
-  { id: "A", player: 2, position: { x: 4, y: 3 }, scored: false },
-  { id: "B", player: 2, position: { x: 0, y: 3 }, scored: false },
-  { id: "C", player: 2, position: { x: 3, y: 0 }, scored: false },
-];
-
-const CARDINAL_DIRECTIONS: CardinalDirection[] = ["U", "D", "L", "R"];
-const ALL_DIRECTIONS: Direction[] = ["U", "D", "L", "R", "UL", "UR", "DL", "DR"];
+export function createInitialState(): GameState {
+  return {
+    pawn: { x: 2, y: 2 },
+    lockouts: null,
+    tiles: [
+      { id: "A", player: 1, position: { x: 0, y: 1 }, scored: false },
+      { id: "B", player: 1, position: { x: 4, y: 1 }, scored: false },
+      { id: "C", player: 1, position: { x: 1, y: 4 }, scored: false },
+      { id: "A", player: 2, position: { x: 4, y: 3 }, scored: false },
+      { id: "B", player: 2, position: { x: 0, y: 3 }, scored: false },
+      { id: "C", player: 2, position: { x: 3, y: 0 }, scored: false },
+    ],
+  };
+}
 
 const DIRECTION_VECTORS: Record<Direction, Position> = {
   U: { x: 0, y: -1 },
@@ -93,21 +95,13 @@ export function getActionDestination(
   return applyDirection(tile.position, action.direction);
 }
 
-export function createInitialState(): GameState {
-  return {
-    pawn: { ...INITIAL_PAWN },
-    tiles: INITIAL_TILES.map((t) => ({ ...t, position: { ...t.position } })),
-    lockouts: null,
-  };
-}
-
 export function score(state: GameState, player: Player) {
   return state.tiles.filter((t) => t.player === player && t.scored).length;
 }
 
 export function winner(state: GameState): Player | null {
-  if (score(state, 1) === 3) return 1;
-  if (score(state, 2) === 3) return 2;
+  if (score(state, 1) === TILE_IDS.length) return 1;
+  if (score(state, 2) === TILE_IDS.length) return 2;
   return null;
 }
 

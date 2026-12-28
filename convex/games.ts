@@ -29,6 +29,16 @@ function currentGame(game: Doc<"games">): boolean {
   return game.player1UserId !== undefined && game.attemptNumber !== undefined;
 }
 
+function activeAI(game: Doc<"games"> | null, attemptNumber: number): game is Doc<"games"> {
+  return (
+    !!game &&
+    currentGame(game) &&
+    game.mode === "ai" &&
+    game.status === "active" &&
+    game.attemptNumber === attemptNumber
+  );
+}
+
 function gameState(game: Doc<"games">): GameState {
   return clearExhaustedLockouts({ pawn: game.pawn, tiles: game.tiles, lockouts: game.lockouts });
 }
@@ -49,7 +59,13 @@ function pendingAction(ctx: QueryCtx, game: Doc<"games">) {
     .first();
 }
 
-async function submit(ctx: MutationCtx, game: Doc<"games">, player: Player, action: Action) {
+async function submit(
+  ctx: MutationCtx,
+  game: Doc<"games">,
+  player: Player,
+  action: Action,
+  plan?: Doc<"games">["aiPlan"] | null,
+) {
   const state = gameState(game);
   if (!legalActions(state, player).some((valid) => actionKey(valid) === actionKey(action)))
     throw new Error("Invalid action");
@@ -60,6 +76,7 @@ async function submit(ctx: MutationCtx, game: Doc<"games">, player: Player, acti
     if (game.mode === "pvp" || player === 1) await ctx.db.patch(pending._id, { action });
     return;
   }
+  if (plan) await ctx.db.patch(gameId, { aiPlan: plan });
   const row = { gameId, turnNumber: game.turnNumber, attemptNumber, player, action };
   if (!pending) {
     await ctx.db.insert("actions", row);
@@ -122,16 +139,13 @@ export const joinGame = mutation({
     if (!game) throw new Error("Game not found");
     if (!currentGame(game)) throw new Error("This old game is no longer available");
     if (game.player1UserId === userId) {
-      console.info("Game join: existing player 1", gameId);
       return 1;
     }
     if (game.mode !== "pvp") throw new Error("This game is against the AI");
     if (game.player2UserId === userId) {
-      console.info("Game join: existing player 2", gameId);
       return 2;
     }
     if (game.player2UserId !== null || game.status !== "waiting_for_p2") {
-      console.info("Game join: seat unavailable", gameId);
       throw new Error("Game is full");
     }
     await ctx.db.patch(gameId, {
@@ -139,7 +153,6 @@ export const joinGame = mutation({
       player2LastSeen: Date.now(),
       status: "active",
     });
-    console.info("Game join: player 2 claimed seat", gameId);
     return 2;
   },
 });
@@ -203,14 +216,7 @@ export const executeAIMove = internalAction({
   args: { gameId: v.id("games"), attemptNumber: v.number() },
   handler: async (ctx, { gameId, attemptNumber }): Promise<void> => {
     const game = await ctx.runQuery(internal.games.getGameForAI, { gameId });
-    if (
-      !game ||
-      !currentGame(game) ||
-      game.mode !== "ai" ||
-      game.status !== "active" ||
-      game.attemptNumber !== attemptNumber
-    )
-      return;
+    if (!activeAI(game, attemptNumber)) return;
 
     const history = await ctx.runQuery(internal.games.getGameHistory, { gameId, attemptNumber });
     const { generateAIMove } = await import("~/lib/ai-player");
@@ -273,15 +279,7 @@ export const submitAIAction = internalMutation({
   },
   handler: async (ctx, { gameId, attemptNumber, action, plan }): Promise<void> => {
     const game = await ctx.db.get(gameId);
-    if (
-      !game ||
-      !currentGame(game) ||
-      game.mode !== "ai" ||
-      game.status !== "active" ||
-      game.attemptNumber !== attemptNumber
-    )
-      return;
-    await submit(ctx, game, 2, action);
-    if (plan) await ctx.db.patch(gameId, { aiPlan: plan });
+    if (!activeAI(game, attemptNumber)) return;
+    await submit(ctx, game, 2, action, plan);
   },
 });
