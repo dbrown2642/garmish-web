@@ -1,5 +1,4 @@
-import type { ReactNode } from "react";
-import type { Action, GameState, Player, Position, TileId } from "~/lib/engine";
+import type { Action, GameState, Player, TileId } from "~/lib/engine";
 import { BOARD_SIZE, getActionDestination, positionsEqual } from "~/lib/engine";
 import { Cell } from "./cell";
 
@@ -11,8 +10,7 @@ type BoardProps = {
   selectedPiece: "pawn" | TileId | null;
   pendingAction: Action | null;
 
-  onPieceSelect: (piece: "pawn" | TileId) => void;
-  onActionSelect: (action: Action) => void;
+  onSelect: (choice: Action | "pawn" | TileId) => void;
 };
 
 export function Board({
@@ -22,91 +20,40 @@ export function Board({
   availableActions,
   selectedPiece,
   pendingAction,
-
-  onPieceSelect,
-  onActionSelect,
+  onSelect,
 }: BoardProps) {
-  // Calculate pending destination position if there's a pending action
-  const pendingDestination: Position | null = pendingAction
-    ? getActionDestination(state, pendingAction, currentPlayer)
-    : null;
-
-  const isPendingPawnMove = pendingAction?.type === "vote";
-  const isSelectingPawn = selectedPiece === "pawn";
-
-  // Calculate valid positions from available actions
-  const validPositionsMap = new Map<string, Action>();
+  const pending = pendingAction ? getActionDestination(state, pendingAction, currentPlayer) : null;
+  const destinations = new Map<number, Action>();
   for (const action of availableActions) {
-    const position = getActionDestination(state, action, currentPlayer);
-    if (!position) continue;
-    const key = `${position.x},${position.y}`;
-    validPositionsMap.set(key, action);
+    const pos = getActionDestination(state, action, currentPlayer);
+    if (pos) destinations.set(pos.y * BOARD_SIZE + pos.x, action);
   }
-
-  const cells: ReactNode[] = [];
-
-  for (let y = 0; y < BOARD_SIZE; y++) {
-    for (let x = 0; x < BOARD_SIZE; x++) {
-      const pos: Position = { x, y };
-      const posKey = `${x},${y}`;
-
-      const isPawn = positionsEqual(state.pawn, pos);
-      const occupant = state.tiles.find((t) => positionsEqual(t.position, pos));
-      const isDeadCell = !!occupant?.scored;
-      const tile = isDeadCell ? undefined : occupant;
-
-      const validAction = validPositionsMap.get(posKey) || null;
-      const isValidDestination = validAction !== null;
-
-      const canSelectPawn = !disabled && isPawn && selectedPiece === null && !pendingAction;
-      const canSelectTile =
-        !disabled &&
-        !!tile &&
-        tile.player === currentPlayer &&
-        selectedPiece === null &&
-        !pendingAction;
-
-      const isSelected =
-        (selectedPiece === "pawn" && isPawn) ||
-        (!!tile && selectedPiece === tile.id && tile.player === currentPlayer);
-
-      const isPendingDestination = pendingDestination
-        ? positionsEqual(pendingDestination, pos)
-        : false;
-
-      // Collect lockouts for this cell
-      const pawnLockoutsP1 = state.lockouts?.[1].pawn ?? [];
-      const pawnLockoutsP2 = state.lockouts?.[2].pawn ?? [];
-      const tileLockouts = tile ? (state.lockouts?.[tile.player].tiles[tile.id] ?? []) : [];
-
-      const handleClick = () => {
-        if (validAction) {
-          onActionSelect(validAction);
-        } else if (canSelectPawn) {
-          onPieceSelect("pawn");
-        } else if (canSelectTile && tile) {
-          onPieceSelect(tile.id);
-        }
-      };
-
-      cells.push(
-        <Cell
-          key={`${x}-${y}`}
-          piece={{ isPawn, tile }}
-          state={{ isDeadCell, isSelected, isPendingDestination }}
-          interaction={{
-            isValidDestination,
-            canSelectPawn,
-            canSelectTile,
-            onClick: handleClick,
-          }}
-          lockouts={{ pawnLockoutsP1, pawnLockoutsP2, tileLockouts }}
-          context={{ isPendingPawnMove, isSelectingPawn, currentPlayer }}
-        />,
-      );
-    }
-  }
-
+  const cells = Array.from({ length: BOARD_SIZE * BOARD_SIZE }, (_, index) => {
+    const x = index % BOARD_SIZE,
+      y = Math.floor(index / BOARD_SIZE);
+    const pos = { x, y };
+    const isPawn = positionsEqual(state.pawn, pos);
+    const tile = state.tiles.find((t) => positionsEqual(t.position, pos));
+    const piece = isPawn ? "pawn" : tile?.player === currentPlayer && !tile.scored ? tile.id : null;
+    const action = destinations.get(index);
+    const choice = selectedPiece ? action : piece;
+    const isPending = !!pending && positionsEqual(pending, pos);
+    return (
+      <Cell
+        key={index}
+        label={String.fromCharCode(65 + x) + y}
+        isPawn={isPawn}
+        tile={tile}
+        currentPlayer={currentPlayer}
+        lockouts={state.lockouts}
+        selected={!!piece && piece === selectedPiece}
+        pending={isPending}
+        destination={!!action}
+        previewPawn={action?.type === "vote" || (isPending && pendingAction?.type === "vote")}
+        onClick={choice && !disabled && !pendingAction ? () => onSelect(choice) : undefined}
+      />
+    );
+  });
   return (
     <div className="flex w-full">
       {/* Y-axis labels */}

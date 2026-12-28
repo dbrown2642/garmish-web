@@ -73,8 +73,7 @@ export function Play({
           selectedPiece={selectedPiece}
           pendingAction={pendingAction}
           disabled={submitted || submitting}
-          onPieceSelect={setChoice}
-          onActionSelect={setChoice}
+          onSelect={setChoice}
         />
       </div>
 
