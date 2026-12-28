@@ -1,5 +1,4 @@
 import { useState } from "react";
-import { twJoin, twMerge } from "tailwind-merge";
 import { legalActions, type Action, type GameState, type Player, type TileId } from "~/lib/engine";
 import { Board } from "./board";
 
@@ -21,8 +20,8 @@ export function Play({
   submit,
 }: PlayProps) {
   const [choice, setChoice] = useState<"pawn" | TileId | Action | null>(null);
-  const [submitting, setSubmitting] = useState(false);
-  const [failed, setFailed] = useState(false);
+  const [status, setStatus] = useState<"idle" | "sending" | "failed">("idle");
+  const submitting = status === "sending";
   const selectedPiece = !submitted && typeof choice === "string" ? choice : null;
   const pendingAction = !submitted && typeof choice === "object" ? choice : null;
   const available = selectedPiece
@@ -32,16 +31,15 @@ export function Play({
     : [];
   const handleConfirm = async () => {
     if (!pendingAction || submitting || !connected) return;
-    setSubmitting(true);
-    setFailed(false);
+    setStatus("sending");
     try {
       await submit(pendingAction);
+      setStatus("idle");
     } catch {
-      setFailed(true);
-    } finally {
-      setSubmitting(false);
+      setStatus("failed");
     }
   };
+
   return (
     <div className="flex w-full flex-col items-center">
       {!connected && (
@@ -51,10 +49,7 @@ export function Play({
       )}
       {/* Status indicators */}
       <div
-        className={twJoin(
-          "text-background mb-4 px-1 py-0.5 text-sm uppercase",
-          currentPlayer === 1 ? "bg-board-player1-tile" : "bg-board-player2-tile",
-        )}
+        className={`text-background mb-4 px-1 py-0.5 text-sm uppercase ${currentPlayer === 1 ? "bg-board-player1-tile" : "bg-board-player2-tile"}`}
       >
         You are Player {currentPlayer}
       </div>
@@ -78,7 +73,7 @@ export function Play({
       </div>
 
       <div>
-        {failed && <p role="alert">Could not submit. Please try again.</p>}
+        {status === "failed" && <p role="alert">Could not submit. Please try again.</p>}
         {!pendingAction && !selectedPiece && !submitted && (
           <p className="text-foreground cursor-default px-2 py-0.5 text-lg uppercase">
             Make your move
@@ -96,15 +91,14 @@ export function Play({
             <button
               onClick={() => {
                 setChoice(null);
-                setFailed(false);
+                setStatus("idle");
               }}
               disabled={submitting}
-              className={twMerge(
-                "border-foreground bg-background hover:text-background cursor-pointer px-2 py-0.5 text-lg",
+              className={`border-foreground bg-background hover:text-background cursor-pointer px-2 py-0.5 text-lg ${
                 currentPlayer === 1
                   ? "text-board-player1-tile hover:bg-board-player1-pending"
-                  : "text-board-player2-tile hover:bg-board-player2-pending",
-              )}
+                  : "text-board-player2-tile hover:bg-board-player2-pending"
+              }`}
             >
               RESET
             </button>
@@ -113,12 +107,11 @@ export function Play({
             <button
               onClick={handleConfirm}
               disabled={submitting || !connected}
-              className={twMerge(
-                "text-background cursor-pointer px-2 py-0.5 text-2xl",
+              className={`text-background cursor-pointer px-2 py-0.5 text-2xl ${
                 currentPlayer === 1
                   ? "bg-board-player1-tile hover:bg-board-player1-pending border-board-player1-tile"
-                  : "bg-board-player2-tile hover:bg-board-player2-pending border-board-player2-tile",
-              )}
+                  : "bg-board-player2-tile hover:bg-board-player2-pending border-board-player2-tile"
+              }`}
             >
               CONFIRM
             </button>

@@ -9,7 +9,6 @@ type BoardProps = {
   availableActions: Action[];
   selectedPiece: "pawn" | TileId | null;
   pendingAction: Action | null;
-
   onSelect: (choice: Action | "pawn" | TileId) => void;
 };
 
@@ -26,7 +25,7 @@ export function Board({
   const destinations = new Map<number, Action>();
   for (const action of availableActions) {
     const pos = getActionDestination(state, action, currentPlayer);
-    if (pos) destinations.set(pos.y * BOARD_SIZE + pos.x, action);
+    destinations.set(pos.y * BOARD_SIZE + pos.x, action);
   }
   const cells = Array.from({ length: BOARD_SIZE * BOARD_SIZE }, (_, index) => {
     const x = index % BOARD_SIZE,

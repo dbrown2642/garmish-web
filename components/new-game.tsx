@@ -25,7 +25,7 @@ export function NewGameButton() {
         onClick={() => handleNewGame("ai")}
         className="hover:bg-foreground hover:text-background cursor-pointer py-0.5 text-sm uppercase"
       >
-        Play LLM
+        Play AI
       </button>
     </div>
   );

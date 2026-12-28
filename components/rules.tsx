@@ -1,7 +1,6 @@
 "use client";
 
 import { useState } from "react";
-import { twMerge } from "tailwind-merge";
 
 export function Rules() {
   const [isOpen, setIsOpen] = useState(false);
@@ -10,10 +9,7 @@ export function Rules() {
     <div>
       <button
         onClick={() => setIsOpen(!isOpen)}
-        className={twMerge(
-          "hover:bg-foreground hover:text-background cursor-pointer py-0.5 text-sm uppercase",
-          isOpen && "bg-foreground text-background",
-        )}
+        className={`hover:bg-foreground hover:text-background cursor-pointer py-0.5 text-sm uppercase ${isOpen ? "bg-foreground text-background" : ""}`}
       >
         How to Play
       </button>
@@ -108,8 +104,8 @@ export function Rules() {
             <section>
               <h2 className="mb-2 font-serif text-base font-bold uppercase">Lockouts</h2>
               <p>
-                Each conflict locks your chosen move. Lockouts stack until a turn resolves.
-                If either player runs out of moves, all lockouts clear and both players retry.
+                Each conflict locks your chosen move. Lockouts stack until a turn resolves. If
+                either player runs out of moves, all lockouts clear and both players retry.
               </p>
             </section>
 

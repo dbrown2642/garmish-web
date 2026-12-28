@@ -1,4 +1,3 @@
-import { twMerge } from "tailwind-merge";
 import type { Direction, Player, PlayerLockouts, Tile } from "~/lib/engine";
 
 const arrows: Record<Direction, { style: string; viewBox: string; points: string }> = {
@@ -99,27 +98,19 @@ export function Cell({
       aria-label={[label, piece, destination ? "destination" : ""].filter(Boolean).join(", ")}
       disabled={!onClick}
       onClick={onClick}
-      className={twMerge(
-        "group border-background relative flex aspect-square cursor-default items-center justify-center border-r-4 border-b-4",
-        background(),
-        onClick && "cursor-pointer",
-        hover(),
-      )}
+      className={`group border-background relative flex aspect-square items-center justify-center border-r-4 border-b-4 ${onClick ? "cursor-pointer" : "cursor-default"} ${background()} ${hover() ?? ""}`}
     >
       {(isPawn || previewPawn) && (
         <span
-          className={twMerge(
-            "bg-background size-9 items-center justify-center rounded-full",
-            isPawn || pending ? "flex" : "hidden group-hover:flex group-focus-visible:flex",
-          )}
+          className={`bg-background size-9 items-center justify-center rounded-full ${isPawn || pending ? "flex" : "hidden group-hover:flex group-focus-visible:flex"}`}
         >
-          <span className={twMerge("size-6 rounded-full", isPawn ? "bg-foreground" : highlight)} />
+          <span className={`size-6 rounded-full ${isPawn ? "bg-foreground" : highlight}`} />
         </span>
       )}
       {indicators.map(({ dir, fill }) => (
         <svg
           key={dir}
-          className={twMerge("absolute z-10", arrows[dir].style)}
+          className={`absolute z-10 ${arrows[dir].style}`}
           viewBox={arrows[dir].viewBox}
         >
           <polygon points={arrows[dir].points} className={fill} />
